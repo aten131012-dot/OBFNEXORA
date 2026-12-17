@@ -2639,7 +2639,61 @@ local function buildMain()
 						end
 						return labels, toId, toLabel
 					end
-					local function describe(o) return (type(o.Desc) == "string" and o.Desc ~= "") and o.Desc or nil end
+					-- descriptions in the module are written in Thai: show English text in English mode, Thai in Thai mode
+		local DESC_EN = {
+						["จับกุมอัตโนมัติ"] = "Arrests players automatically",
+						["แสดงตัวนับคูลดาวน์การจับกุม"] = "Shows the arrest cooldown timer",
+						["เลือกผู้เล่นที่จะจับกุม"] = "Pick the player to arrest",
+						["ยิงเร็วขึ้น"] = "Fires faster",
+						["กระสุนไม่กระจาย"] = "Bullets do not spread",
+						["กระสุนหมดสลับปืนอัตโนมัติ"] = "Switches gun automatically when out of ammo",
+						["เลือกปืนที่ใช้สลับรีโหลด"] = "Choose the guns used for switch reload",
+						["ช่วยยิง"] = "Aim assist for shooting",
+						["เลือกโหมดวง FOV"] = "Choose the FOV circle mode",
+						["ปรับขนาดวง FOV"] = "Adjust the FOV circle size",
+						["เลือกจุดที่เล็ง"] = "Choose where to aim",
+						["ไม่เล็งและไม่ตีเพื่อน"] = "Does not aim at or hit friends",
+						["ไม่เล็งคนหลังกำแพง"] = "Does not aim at players behind walls",
+						["เลือกทีมที่ไม่ต้องเล็ง"] = "Choose the teams to ignore",
+						["ตีศัตรูใกล้ตัวอัตโนมัติ"] = "Hits nearby enemies automatically",
+						["เปิดใช้ความเร็วการเดิน"] = "Turns on the custom walk speed",
+						["ปรับความเร็วการเดิน"] = "Adjust the walk speed",
+						["กระโดดได้ไม่จำกัด"] = "Jump as many times as you like",
+						["บินได้"] = "Lets you fly",
+						["ปรับความเร็วการบิน"] = "Adjust the fly speed",
+						["ทะลุกำแพง"] = "Walk through walls",
+						["ล่องหน"] = "Become invisible",
+						["แสดงตำแหน่งผู้เล่น"] = "Shows where players are",
+						["แสดงเลือดผู้เล่น"] = "Shows player health",
+						["เลือกผู้เล่นที่จะวาร์ปไปหา"] = "Pick the player to teleport to",
+						["เลือกปืนที่ต้องการรับ"] = "Pick the guns you want",
+						["รับปืนที่เลือกอัตโนมัติ"] = "Gets the selected guns automatically",
+						["บินด้วยยานพาหนะ"] = "Fly with your vehicle",
+						["เก็บไอเทมที่ตกอัตโนมัติ"] = "Picks up dropped items automatically",
+						["เส้นกระสุนสีม่วง"] = "Purple bullet tracers",
+						["เปลี่ยนเสียงปืน"] = "Changes the gun sound",
+						["มีเสียงเมื่อยิงโดน"] = "Plays a sound when you hit",
+						["ปิดปุ่มลัดทั้งหมด"] = "Turns off all keybinds",
+						["จับกุมผู้เล่นที่เลือก"] = "Arrest the selected player",
+						["วาร์ปไปฐานโจร"] = "Teleport to the criminal base",
+						["วาร์ปไปห้องตำรวจ"] = "Teleport to the police room",
+						["วาร์ปไปคุก"] = "Teleport to the prison",
+						["วาร์ปไปห้องขัง"] = "Teleport to the prison cells",
+						["วาร์ปไปโรงอาหาร"] = "Teleport to the cafeteria",
+						["วาร์ปไปท่อระบายน้ำ"] = "Teleport to the sewers",
+						["วาร์ปไปหาผู้เล่นที่เลือก"] = "Teleport to the selected player",
+						["รับปืนที่เลือก"] = "Get the selected guns",
+		}
+		do
+			local toThai = {}
+			for thai, en in pairs(DESC_EN) do toThai[en] = thai end
+			Hub:AddTranslations("th", toThai)
+		end
+		local function describe(o)
+			local d = o.Desc
+			if type(d) ~= "string" or d == "" then return nil end
+			return DESC_EN[d] or d
+		end
 
 					local function wrapTab(page)
 						local T = {}
@@ -2647,7 +2701,7 @@ local function buildMain()
 							local column = (side == "right") and 2 or 1
 							local sec = page:Section(title, true, column)
 							local S = {card = {}} -- the module sets S.card.LayoutOrder; the hub orders sections itself
-							function S:Label(text) return sec:Label(text) end
+							function S:Label(text) return sec:Label(DESC_EN[text] or text) end -- the hint labels under dropdowns are the Thai descriptions
 							function S:Button(o) return sec:Button({Name = o.Name, Description = describe(o), Callback = o.Callback}) end
 							function S:Toggle(o)
 								local api = sec:Toggle({Name = o.Name, Description = describe(o), Default = o.Default, NoSave = true, Callback = o.Callback})
@@ -2709,7 +2763,15 @@ local function buildMain()
 					end
 					function Win:Tab(name, icon) return wrapTab(Hub:AddTab(name, icon)) end
 					function Win:Settings() return wrapTab(Hub:AddTab("Settings")) end
-					function Win:Notify(o) Hub:Notify(NOTIFY_FMT, o.Title or "", o.Text or "") end
+					local function trText(t)
+			t = tostring(t or "")
+			local rest = t:match("^Gun not found: (.*)$")
+			if rest then return Hub:Translate("Gun not found: %s", rest) end
+			rest = t:match("^Arrested (.*)$")
+			if rest then return Hub:Translate("Arrested %s", rest) end
+			return Hub:Translate(t)
+		end
+		function Win:Notify(o) Hub:Notify(NOTIFY_FMT, Hub:Translate(tostring(o.Title or "")), trText(o.Text)) end
 				end
 
 
@@ -4100,7 +4162,7 @@ local function buildMain()
 				if Config.ArrestCooldown and arrestRem > 0 then
 					local ratio = math.clamp(arrestRem / math.max(arrestCooldownDuration, 0.1), 0, 1)
 					ArrestHUD.Fill.Size = UDim2.new(ratio, 0, 1, 0)
-					ArrestHUD.Label.Text = string.format("Arrest %.1fs", arrestRem)
+					ArrestHUD.Label.Text = Hub:Translate("Arrest %.1fs", arrestRem)
 					ArrestHUD.Frame.Visible = true
 				else
 					ArrestHUD.Frame.Visible = false
@@ -6079,7 +6141,11 @@ local function buildMain()
 		["Get Gun"] = "รับปืน", ["Select Gun"] = "เลือกปืน", ["Auto Get Gun"] = "รับปืนอัตโนมัติ", ["Vehicle"] = "ยานพาหนะ", ["Vehicle Fly"] = "ขับยานบิน",
 		["Items"] = "ไอเทม", ["Auto Pickup Item"] = "เก็บไอเทมอัตโนมัติ", ["Bullet & Audio"] = "กระสุนและเสียง", ["Purple Bullet Tracer"] = "เส้นกระสุนสีม่วง", ["Gun Sound"] = "เสียงปืน", ["Gun Hit"] = "เสียงยิงโดน",
 		["Keybinds"] = "ปุ่มลัด", ["Disable All Keybinds"] = "ปิดปุ่มลัดทั้งหมด", ["Fly Keybind"] = "ปุ่มลัดบิน", ["Noclip Keybind"] = "ปุ่มลัดทะลุกำแพง",
-		["%s: %s"] = "%s: %s", ["Prison Life module failed to load: %s"] = "โหลดโมดูล Prison Life ไม่สำเร็จ: %s",
+		["%s: %s"] = "%s: %s",
+		["Target Arrest"] = "จับกุมเป้าหมาย", ["Player not found"] = "ไม่พบผู้เล่น", ["Gun not found: %s"] = "ไม่พบปืน: %s", ["No gun selected"] = "ยังไม่ได้เลือกปืน",
+		["Already targeting a player"] = "กำลังจับกุมผู้เล่นอยู่", ["Arrest remote unavailable"] = "ใช้ระบบจับกุมไม่ได้", ["Arrested %s"] = "จับกุม %s สำเร็จ",
+		["Select a valid player"] = "เลือกผู้เล่นที่ถูกต้อง", ["Target already arrested"] = "เป้าหมายถูกจับกุมแล้ว", ["Target must be Inmates or Criminals"] = "เป้าหมายต้องเป็นนักโทษหรือโจร",
+		["Target player not alive"] = "เป้าหมายตายแล้ว", ["Arrest %.1fs"] = "จับกุม %.1f วิ", ["Guards"] = "ผู้คุม", ["Inmates"] = "นักโทษ", ["Criminals"] = "โจร", ["Prison Life module failed to load: %s"] = "โหลดโมดูล Prison Life ไม่สำเร็จ: %s",
 	})
 
 
