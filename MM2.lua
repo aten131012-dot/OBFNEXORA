@@ -511,7 +511,7 @@ task.spawn(function()
 end)
 
 -- ============================ EMBEDDED SCRIPTS ============================
--- SRC[1] = MM2.txt (Version 1)   SRC[2] = MM2_V2.lua (Version 2)
+-- SRC[1] = MM2_V2.lua patched (Version 1)   SRC[2] = Version 2 (Standard)
 SRC[1] = [==========[
 --[[
 	Premium Hub UI  (single file, Luau, client side)
@@ -4196,65 +4196,7 @@ Shared.pull = pullGun -- hotkey (see Imported)
 		return true
 	end
 
-	-- จุดยืนชั่วคราวข้างเป้า ที่ไม่มีกำแพงคั่นทั้งไปจุดเล็งและไปหัวเป้า (เลือกจุดที่ใกล้เราสุด) หาไม่ได้ = nil
-	-- ใช้ร่วมกันทั้งยิงทะลุและปามีดทะลุ: เซิร์ฟเวอร์ยิง/ปาจากตัวเราเอง การส่งจุดเริ่มปลอมไม่มีผล ต้องไปยืนในที่ที่เห็นเป้าจริง
-	function Aim.openSpot(tr, aim, from)
-		local best, bestD
-		local c0 = tr.Position
-		local head = tr.Parent and tr.Parent:FindFirstChild("Head")
-		local headPos = head and head.Position or (c0 + Vector3.new(0, 1.5, 0))
-		local rp = losParams()
-		local op = OverlapParams.new()
-		op.FilterType = Enum.RaycastFilterType.Exclude
-		op.FilterDescendantsInstances = rp.FilterDescendantsInstances
-		for _, r in ipairs({3.5, 6, 9, 13}) do
-			for i = 0, 15 do
-				local ang = i * math.pi / 8
-				local c = c0 + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
-				-- ต้องมีพื้นรองรับ (ไม่วาร์ปลงเหว) และไม่มีของแข็งชิดตัว
-				local down = workspace:Raycast(c + Vector3.new(0, 3, 0), Vector3.new(0, -14, 0), rp)
-				if down then
-					local pos = Vector3.new(c.X, down.Position.Y + 3, c.Z)
-					local eye = pos + Vector3.new(0, 1.5, 0)
-					local solid = false
-					for _, part in ipairs(workspace:GetPartBoundsInRadius(pos, 1.8, op)) do
-						if part.CanCollide then solid = true break end
-					end
-					if not solid and Aim.clear(eye, aim, rp) and Aim.clear(eye, headPos, rp) then
-						local dd = (pos - from).Magnitude
-						if not bestD or dd < bestD then best, bestD = pos, dd end
-					end
-				end
-			end
-			if best then break end -- วงในสุดที่ใช้ได้ก่อน (ใกล้เป้า ยิงสั้น)
-		end
-		return best and CFrame.new(best, Vector3.new(c0.X, best.Y, c0.Z))
-	end
-
-	-- วาร์ปไปจุดยืน -> รอให้เซิร์ฟเวอร์เห็นตำแหน่งใหม่ -> เรียก fire() -> รอให้เซิร์ฟเวอร์รับคำสั่ง -> กลับที่เดิมเสมอ
-	-- fire() คืน (สำเร็จไหม, ชื่อวิธี) กันเรียกซ้อนด้วย Aim.busy (ไม่งั้นรอบที่สองจะจำจุดวาร์ปเป็นบ้านแล้วค้างตรงนั้น)
-	Aim.busy = false
-	function Aim.viaSpot(spot, fire)
-		if Aim.busy then return false, "busy" end
-		local _, hum, root = myParts()
-		if not (hum and root) or hum.Health <= 0 then return false, "dead" end
-		Aim.busy = true
-		local home = root.CFrame
-		local okc, fired, name = pcall(function()
-			warpCF(spot)
-			local ping = 0
-			pcall(function() ping = LocalPlayer:GetNetworkPing() end)
-			task.wait(math.clamp(ping * 2 + 0.08, 0.12, 0.5))
-			return fire()
-		end)
-		local pg = 0
-		pcall(function() pg = LocalPlayer:GetNetworkPing() end)
-		task.wait(math.clamp(pg * 1.5 + 0.08, 0.12, 0.45))
-		pcall(warpCF, home)
-		Aim.busy = false
-		if not okc then return false, "wallbang" end
-		return fired, name or "wallbang"
-	end
+	Aim.busy = false -- (วาร์ปยิงทะลุถูกถอดออกแล้ว คงตัวแปรไว้ให้โค้ดอื่นอ่านได้)
 
 	-- คืน root, humanoid, player, ระยะ ของเป้าที่จะปา
 	function Aim.pickKnifeTarget(origin)
@@ -5272,12 +5214,10 @@ Shared.pull = pullGun -- hotkey (see Imported)
 
 		-- ===== คูลดาวน์ปืนตามของเกม =====
 		-- 1) อ่านจากตัวปืนที่เกมใส่ไว้: Attribute / NumberValue ที่ชื่อมี cooldown, reload หรือ delay
-		-- 2) ถ้าเกมไม่ให้ค่า: เรียนรู้จากเซิร์ฟเวอร์ ยิงซ้ำหลังนัดที่ติดแล้วเซิร์ฟเวอร์ไม่ตอบ = คูลดาวน์ยาวกว่าที่คิด ยืดให้ทีละ 0.4 วิ (ไม่เกิน 8 วิ)
-		-- 3) ก่อนเรียนรู้: ใช้ GUN_CD_FALLBACK ซึ่งเป็นค่าเดา ยังไม่ได้ยืนยันกับเกมจริง
+		-- 2) ถ้าเกมไม่ให้ค่า: ใช้ GUN_CD_FALLBACK ซึ่งเป็นค่าเดา ยังไม่ได้ยืนยันกับเกมจริง (ใช้กับออโต้/กดค้างเท่านั้น ปุ่มกดเองยิงทุกครั้ง)
 		local GUN_CD_FALLBACK = 2.5
-		local gunReadyAt, learnedCd, lastConfirmed = 0, nil, 0
+		local gunReadyAt, lastSentAt = 0, 0
 		local shooting = false
-		local throughWalls = true -- เป้าอยู่หลังกำแพง: ไปยืนจุดที่เห็นเป้าชั่วคราว ยิง แล้วกลับที่เดิม (เซิร์ฟเวอร์ยิงจากตัวเรา)
 		local function cdName(n)
 			n = string.lower(n)
 			return string.find(n, "cooldown", 1, true) or string.find(n, "reload", 1, true) or string.find(n, "delay", 1, true)
@@ -5302,19 +5242,13 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			return r, p
 		end
 
-		-- ยิงหนึ่งนัด (ลองได้สูงสุด 3 ครั้งต่อการกดหนึ่งครั้ง) คืน true เมื่อเซิร์ฟเวอร์รับนัดยิง
+		-- ยิงทันที: กดแล้วส่งคำสั่งยิงเลย ไม่รอเซิร์ฟเวอร์ตอบ ไม่ลองซ้ำ ไม่วาร์ป
+		-- กระสุนวิ่งไปทางฆาตกรตรง ๆ ถ้ามีกำแพงบังก็ชนกำแพงเอง (ไม่มีทะลุ)
 		local function shootOnce(silent)
 			local _, myHum, myRoot = myParts()
 			if not (myHum and myRoot) or myHum.Health <= 0 then return false end
-			if Aim.busy then return false end
-			local now = os.clock()
-			if now < gunReadyAt then
-				if not silent then
-					local left = gunReadyAt - now
-					toast(string.format("คูลดาวน์ปืน รออีก %.1f วิ", left), string.format("Gun cooldown: %.1f s left", left))
-				end
-				return false
-			end
+			-- ปุ่มกดเอง (silent = false) ยิงทุกครั้งที่กด / ออโต้และกดค้างข้ามนัดที่ยังคูลดาวน์
+			if silent and os.clock() < gunReadyAt then return false end
 			local _, heldBefore = getTool(CFG.GUN_TOOL)
 			if not equipTool(CFG.GUN_TOOL) then
 				if not silent then toast("ไม่มีปืนในตัว", "No gun in inventory") end
@@ -5324,95 +5258,56 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			if not tool then return false end
 			local ping = 0
 			pcall(function() ping = LocalPlayer:GetNetworkPing() end)
-			if not heldBefore then -- เพิ่งหยิบปืน: รอให้เซิร์ฟเวอร์เห็นปืนในมือก่อน ไม่งั้นนัดแรกหาย
+			if not heldBefore then -- เพิ่งหยิบปืน: รอสั้น ๆ ให้เซิร์ฟเวอร์เห็นปืนในมือ (ถ้าถือปืนอยู่แล้วไม่รอเลย)
 				task.wait(math.clamp(ping + 0.06, 0.08, 0.4))
 			end
-			local gameCd = readGameCooldown(tool)
-			local cd = gameCd or learnedCd or GUN_CD_FALLBACK
 			local tr, tp = pickTarget()
 			if not (tr and tp) then
 				if not silent then toast("ไม่มีเป้าหมาย", "No target") end
 				return false
 			end
-			-- ยิงซ้ำเร็วหลังนัดที่ติด? ถ้านัดนี้ไม่ติด แปลว่าคูลดาวน์จริงยาวกว่าที่เราคิด
-			local afterRecent = lastConfirmed > 0 and (os.clock() - lastConfirmed) < cd + 1.5
-			local confirmed, sentAt, originUsed, aimUsed, cdHit = false, 0, nil, nil, false
-			for attempt = 1, 3 do
-				tr = playerRoot(tp)
-				local _, _, r2 = myParts()
-				myRoot = r2 or myRoot
-				if not (tr and myRoot) then break end
-				local origin = myRoot.Position + Vector3.new(0, 1.5, 0)
-				local _, aimBase = Aim.gunLead(tr, tp)
-				-- ส่งคำสั่งยิงจากจุด eye: คำนวณจุดนำใหม่ทุกครั้ง (เป้าขยับระหว่างที่เราวาร์ปไปยืน)
-				local function send(eye)
-					local a, b = Aim.gunLead(tr, tp)
-					if not silentAim then a = b end
-					if a ~= b and not Aim.clear(eye, a) and Aim.clear(eye, b) then a = b end
-					if safeShoot and Aim.blockedByInnocent(eye, a, tp) then return false, "innocent" end
-					if not silentAim then
-						local _, _, rr = myParts()
-						if rr then pcall(function() rr.CFrame = CFrame.lookAt(rr.Position, Vector3.new(a.X, rr.Position.Y, a.Z)) end) end
-					end
-					originUsed, aimUsed = eye, a
-					sentAt = os.clock()
-					return Aim.fire(tool, "gun", eye, a)
-				end
-				local ok, how, viaWall = nil, nil, false
-				if throughWalls and not Aim.clear(origin, aimBase) then
-					local spot = Aim.openSpot(tr, aimBase, myRoot.Position)
-					if spot then
-						viaWall = true
-						ok, how = Aim.viaSpot(spot, function() return send(spot.Position + Vector3.new(0, 1.5, 0)) end)
-					end
-				end
-				if not viaWall then ok, how = send(origin) end
-				if how == "innocent" then
-					if not silent then toast("มีคนดีขวางเส้นยิง ไม่ยิง", "Innocent in the line of fire, not shooting") end
-					return false
-				end
-				if how == "busy" then return false end
-				if not ok then -- ส่งคำสั่งไม่ได้เลย: ลองวิธีถัดไป
-					Shared.gunMethod = (Shared.gunMethod or 1) + 1
-				elseif not beamKnown then -- ไม่มีทางยืนยัน ถือว่าส่งสำเร็จ
-					confirmed = true
-					break
-				else
-					local deadline = sentAt + math.clamp(ping * 2 + 0.4, 0.5, 1)
-					while lastBeam < sentAt and os.clock() < deadline do task.wait(0.03) end
-					if lastBeam >= sentAt then confirmed = true break end
-					if afterRecent and not gameCd then
-						learnedCd = math.min((learnedCd or cd) + 0.4, 8)
-						cdHit = true
-						gunReadyAt = math.max(lastConfirmed + learnedCd, os.clock() + 0.2)
-						break
-					end
-					if not gunShapeLocked and not viaWall then
+			local _, _, r2 = myParts()
+			myRoot = r2 or myRoot
+			tr = playerRoot(tp)
+			if not (tr and myRoot) then return false end
+			local origin = myRoot.Position + Vector3.new(0, 1.5, 0)
+			local lead, base = Aim.gunLead(tr, tp)
+			local aim = silentAim and lead or base
+			-- กันยิงโดนคนดี (เช็กในเครื่อง ไม่รอเซิร์ฟเวอร์) กำแพงไม่เช็ก: ชนกำแพงก็ชนไป
+			if safeShoot and Aim.blockedByInnocent(origin, aim, tp) then
+				if not silent then toast("มีคนดีขวางเส้นยิง ไม่ยิง", "Innocent in the line of fire, not shooting") end
+				return false
+			end
+			if not silentAim then
+				pcall(function() myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(aim.X, myRoot.Position.Y, aim.Z)) end)
+			end
+			local sentAt = os.clock()
+			local sent = Aim.fire(tool, "gun", origin, aim)
+			if not sent then -- ส่งคำสั่งไม่ออกเลย: สลับวิธีให้นัดหน้า
+				Shared.gunMethod = (Shared.gunMethod or 1) + 1
+				if not silent then toast("ส่งคำสั่งยิงไม่ออก ลองใหม่อีกครั้ง", "Could not send the shot; try again") end
+				return false
+			end
+			local cd = readGameCooldown(tool) or GUN_CD_FALLBACK
+			local prevSent = lastSentAt
+			lastSentAt = sentAt
+			gunReadyAt = sentAt + cd
+			if Shared.onShoot then pcall(Shared.onShoot, origin, aim, tp) end
+			if Shared.gunSkin then pcall(Shared.gunSkin.playSound, "shoot") end
+			if not silent then toast("ยิงใส่ " .. tp.DisplayName, "Shot at " .. tp.DisplayName) end
+			-- ตรวจผลทีหลังเบื้องหลัง (ไม่บล็อกปุ่ม): ยังไม่เคยเห็นนัดออกจริงและไม่ใช่ช่วงคูลดาวน์ = สลับรูปแบบคำสั่งให้นัดหน้า
+			if beamKnown and not gunShapeLocked then
+				local mayBeCooling = (sentAt - prevSent) < cd
+				task.delay(math.clamp(ping * 2 + 0.4, 0.5, 1), function()
+					if lastBeam >= sentAt then
+						gunShapeLocked = true
+					elseif not mayBeCooling then
 						Shared.gunShape = (Shared.gunShape % 3) + 1
 						Shared.gunMethod = (Shared.gunMethod or 1) + 1
 					end
-				end
-				if attempt < 3 then task.wait(0.3) end
+				end)
 			end
-			if confirmed then
-				gunShapeLocked = true -- วิธีนี้ยิงออกจริง ล็อกไว้
-				lastConfirmed = sentAt
-				gunReadyAt = sentAt + cd
-				if Shared.onShoot and originUsed and aimUsed then pcall(Shared.onShoot, originUsed, aimUsed, tp) end
-				if Shared.gunSkin then pcall(Shared.gunSkin.playSound, "shoot") end
-				if not silent then toast("ยิงใส่ " .. tp.DisplayName, "Shot at " .. tp.DisplayName) end
-				return true
-			end
-			if cdHit then
-				if not silent then
-					local left = math.max(gunReadyAt - os.clock(), 0)
-					toast(string.format("ยังติดคูลดาวน์ของเกม รออีก %.1f วิ", left), string.format("Still on the game's cooldown: %.1f s left", left))
-				end
-				return false
-			end
-			if gunReadyAt <= os.clock() then gunReadyAt = os.clock() + 0.4 end
-			if not silent then toast("ยิงไม่ออก (เซิร์ฟเวอร์ไม่ตอบ) ลองใหม่อีกครั้ง", "Shot not confirmed; try again") end
-			return false
+			return true
 		end
 
 		local function shootNearest(silent)
@@ -5488,7 +5383,6 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		K.slider("หน่วงเวลายิงอัตโนมัติ (วินาที)", "Auto shoot delay (s)", 0.1, 2, autoDelay, function(v) return string.format("%.2f s", v) end, function(v) autoDelay = v end)
 		K.slider("ระยะยิงสูงสุด (0 = ไม่จำกัด)", "Auto shoot max range (0 = unlimited)", 0, 300, 0, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) autoRange = math.floor(v + 0.5) end)
 		K.toggle("เช็กเส้นสายตา (ไม่ยิงทะลุกำแพง)", "Line-of-sight check (no shooting through walls)", false, function(v) autoLos = v end)
-		K.toggle("ยิงทะลุกำแพง (ไปยืนจุดที่เห็นฆาตกรชั่วคราว ยิง แล้วกลับที่เดิม)", "Shoot through walls (briefly stand where the murderer is visible, shoot, then return)", true, function(v) throughWalls = v end)
 		K.slider("ความแรงการเล็งนำเป้า (เท่าของปิง 0 = ไม่นำ)", "Gun lead strength (x ping, 0 = none)", 0, 2, 1, function(v) return string.format("x%.2f", v) end, function(v) Aim.gun.lead = v end)
 
 		-- sheriff mode (full set): when a gun is on the ground and we hold no weapon, grab it; once we have it, shoot the murderer
@@ -10038,9 +9932,7 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 		onCleanup(function() keyConn:Disconnect() end)
 
 		-- ===================== สกินพิเศษ (ตัวแสดงสกินของเกมจริง) =====================
-		-- engine ด้านล่างคือโค้ดเดิมจากสคริปต์ NEXORA: ดึงรายการโมเดลสกินจาก 128bit/weapon.lua (ไฟล์ในเครื่อง) หรือจาก
-		-- https://raw.githubusercontent.com/kroxn/visual/refs/heads/main/weapon.lua แล้วรันด้วย loadstring
-		-- ผมเปิดไฟล์นั้นตรวจไม่ได้ จึงไม่ดาวน์โหลดจนกว่าจะกดเปิดสวิตช์ และเพิ่มสกินเข้าคลังฝั่งเราเท่านั้น
+		-- สกินพิเศษจาก GitHub ถูกถอดออกแล้ว (ไม่ดาวน์โหลด ไม่เรียก loadstring) เหลือแค่สกินโมเดลของเรา
 		local localPlayer, runService, replicatedStorage = LocalPlayer, RunService, RS
 		local collectionService = game:GetService("CollectionService")
 		local insertService = game:GetService("InsertService")
@@ -10095,7 +9987,6 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 		        local ok2,r2 = pcall(readfile,"128bit/weapon.lua")
 		        if ok2 and type(r2)=="string" and #r2>100000 then lua_src=r2 end
 		    end
-		    if not lua_src then lua_src = httpGet("https://raw.githubusercontent.com/kroxn/visual/refs/heads/main/weapon.lua") end
 		    if not lua_src then notify("MM2Viz","โหลด mesh data ไม่ได้","Error",5); MM2Viz.active=false; return end
 
 		    local chunk,err = loadstring(lua_src.."\nreturn MESHES_FULL")
@@ -10568,8 +10459,8 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 		end
 
 
-		Shared.Viz = MM2Viz
-		Shared.VizStart, Shared.VizStop = mm2vizStart, mm2vizDestroy
+		Shared.Viz = nil -- special skins (GitHub) removed
+		Shared.VizStart, Shared.VizStop = nil, nil
 		onCleanup(mm2vizDestroy)
 
 
@@ -10609,27 +10500,7 @@ local vizToggles, vizRenders = {}, {}
 				search = string.lower(tostring(t))
 				for _, r in ipairs(vizRenders) do pcall(r) end
 			end)
-			local vt
-			vt = K.toggle("โหลดสกินพิเศษเข้ารายการ (ดาวน์โหลดรายการจาก GitHub)", "Load special skins into the list (downloads the list from GitHub)", false, function(v)
-				setVizAll(v)
-				if v then
-					if Shared.Viz then -- hook the list refresh before the engine starts
-						Shared.Viz.ui = {
-							ready = function() for _, r in ipairs(vizRenders) do pcall(r) end end,
-							cleared = function() for _, r in ipairs(vizRenders) do pcall(r) end end,
-						}
-					end
-					if Shared.VizStart then task.spawn(Shared.VizStart) end
-				elseif Shared.VizStop then
-					Shared.VizStop()
-				end
-			end)
-			vizToggles[#vizToggles + 1] = vt
 			K.buttons({
-				{"ถอดสกินพิเศษของช่องนี้", "Take off the special skin on this slot", function()
-					if Shared.Viz then Shared.Viz.setSlot(kind, true) end
-					toast("ถอดสกินพิเศษแล้ว", "Special skin off")
-				end},
 				{"ถอดสกินโมเดลของช่องนี้", "Take off the model skin on this slot", function()
 					S.setOn(false)
 					pcall(ctl.row.set, false)
