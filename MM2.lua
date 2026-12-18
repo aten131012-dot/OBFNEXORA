@@ -4465,25 +4465,43 @@ Shared.pull = pullGun -- hotkey (see Imported)
 	-- ส่งคำสั่งปา/ยิงไปที่ aim คืน (สำเร็จไหม, ชื่อวิธีที่ใช้) ผลจริงขึ้นกับเซิร์ฟเวอร์
 	function Aim.fire(tool, kind, origin, aim)
 		if kind == "gun" then
-			-- 1) ปืนรุ่นปัจจุบัน: KnifeLocal.CreateBeam.RemoteFunction (1, จุดยิง, โทเคน "AH2") ลองก่อนเพราะชื่อรีโมทอื่นๆ ที่ไล่ตามชื่ออาจไปชนของที่ไม่ใช่การยิง
-			-- แล้วคืน true ทั้งที่ไม่มีอะไรเกิดขึ้น (อาการ กดแล้วไม่ยิง) โทเคนยังไม่ได้ยืนยันกับเวอร์ชันล่าสุด
+			-- วิธียิงที่เป็นไปได้ เรียงตามความน่าจะเป็น (CreateBeam, ShootGun, รีโมทชื่อทั่วไป)
+			-- นัดไหนเซิร์ฟเวอร์ไม่ตอบ ตัวยิงจะเลื่อน Shared.gunMethod ไปวิธีถัดไปให้เอง
+			local methods = {}
 			for _, d in ipairs(tool:GetDescendants()) do
 				if d:IsA("RemoteFunction") and d.Parent and d.Parent.Name == "CreateBeam" then
-					task.spawn(function() pcall(function() d:InvokeServer(1, aim, "AH2") end) end)
-					return true, "CreateBeam"
+					methods[#methods + 1] = {"CreateBeam", function()
+						task.spawn(function() pcall(function() d:InvokeServer(1, aim, "AH2") end) end)
+						return true
+					end}
+					break
 				end
 			end
-			-- 2) ShootGun (ค่าเดียวกับปุ่มยิงปกติ: 1, ตำแหน่ง, โทเคน)
 			for _, d in ipairs(tool:GetDescendants()) do
-				if d.Name == "ShootGun" then
-					if d:IsA("RemoteFunction") then
-						task.spawn(function() pcall(function() d:InvokeServer(1, aim, "AH2") end) end)
-						return true, "ShootGun"
-					elseif d:IsA("RemoteEvent") then
-						local ok = pcall(function() d:FireServer(1, aim, "AH2") end)
-						return ok, "ShootGun"
-					end
+				if d.Name == "ShootGun" and (d:IsA("RemoteFunction") or d:IsA("RemoteEvent")) then
+					methods[#methods + 1] = {"ShootGun", function()
+						if d:IsA("RemoteFunction") then
+							task.spawn(function() pcall(function() d:InvokeServer(1, aim, "AH2") end) end)
+							return true
+						end
+						return (pcall(function() d:FireServer(1, aim, "AH2") end))
+					end}
+					break
 				end
+			end
+			local generic = Aim.findRemote(tool, GUN_REMOTES)
+			if generic then
+				methods[#methods + 1] = {generic.Name, function()
+					local args = Aim.gunArgs(origin, aim)
+					if generic:IsA("RemoteEvent") then return (pcall(function() generic:FireServer(table.unpack(args)) end)) end
+					task.spawn(function() pcall(function() generic:InvokeServer(table.unpack(args)) end) end)
+					return true
+				end}
+			end
+			if #methods > 0 then
+				local m = methods[((Shared.gunMethod or 1) - 1) % #methods + 1]
+				local sent = m[2]()
+				return sent, m[1]
 			end
 		end
 		local remote = Aim.findRemote(tool, (kind == "gun") and GUN_REMOTES or KNIFE_REMOTES)
@@ -5252,11 +5270,51 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			end
 		end)
 
-		-- ยิงหนึ่งนัด คืน true ถ้าส่งคำสั่งยิงแล้ว (ผลจริงขึ้นกับเซิร์ฟเวอร์)
-		local function shootNearest(silent)
-			if os.clock() - lastShot < SHOT_GAP then return false end
+		-- ===== คูลดาวน์ปืนตามของเกม =====
+		-- 1) อ่านจากตัวปืนที่เกมใส่ไว้: Attribute / NumberValue ที่ชื่อมี cooldown, reload หรือ delay
+		-- 2) ถ้าเกมไม่ให้ค่า: เรียนรู้จากเซิร์ฟเวอร์ ยิงซ้ำหลังนัดที่ติดแล้วเซิร์ฟเวอร์ไม่ตอบ = คูลดาวน์ยาวกว่าที่คิด ยืดให้ทีละ 0.4 วิ (ไม่เกิน 8 วิ)
+		-- 3) ก่อนเรียนรู้: ใช้ GUN_CD_FALLBACK ซึ่งเป็นค่าเดา ยังไม่ได้ยืนยันกับเกมจริง
+		local GUN_CD_FALLBACK = 2.5
+		local gunReadyAt, learnedCd, lastConfirmed = 0, nil, 0
+		local shooting = false
+		local throughWalls = true -- เป้าอยู่หลังกำแพง: ไปยืนจุดที่เห็นเป้าชั่วคราว ยิง แล้วกลับที่เดิม (เซิร์ฟเวอร์ยิงจากตัวเรา)
+		local function cdName(n)
+			n = string.lower(n)
+			return string.find(n, "cooldown", 1, true) or string.find(n, "reload", 1, true) or string.find(n, "delay", 1, true)
+		end
+		local function readGameCooldown(tool)
+			if not tool then return nil end
+			for k, v in pairs(tool:GetAttributes()) do
+				if type(v) == "number" and v > 0 and v < 30 and cdName(k) then return v end
+			end
+			for _, d in ipairs(tool:GetDescendants()) do
+				if (d:IsA("NumberValue") or d:IsA("IntValue")) and d.Value > 0 and d.Value < 30 and cdName(d.Name) then return d.Value end
+			end
+			return nil
+		end
+		local function pickTarget()
+			if onlyMurder or safeShoot then
+				local m = findRolePlayer("murder")
+				if m then return playerRoot(m), m end
+				return nil
+			end
+			local r, _, p = Aim.nearest()
+			return r, p
+		end
+
+		-- ยิงหนึ่งนัด (ลองได้สูงสุด 3 ครั้งต่อการกดหนึ่งครั้ง) คืน true เมื่อเซิร์ฟเวอร์รับนัดยิง
+		local function shootOnce(silent)
 			local _, myHum, myRoot = myParts()
 			if not (myHum and myRoot) or myHum.Health <= 0 then return false end
+			if Aim.busy then return false end
+			local now = os.clock()
+			if now < gunReadyAt then
+				if not silent then
+					local left = gunReadyAt - now
+					toast(string.format("คูลดาวน์ปืน รออีก %.1f วิ", left), string.format("Gun cooldown: %.1f s left", left))
+				end
+				return false
+			end
 			local _, heldBefore = getTool(CFG.GUN_TOOL)
 			if not equipTool(CFG.GUN_TOOL) then
 				if not silent then toast("ไม่มีปืนในตัว", "No gun in inventory") end
@@ -5264,65 +5322,105 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			end
 			local tool = waitHeld(CFG.GUN_TOOL, 0.6)
 			if not tool then return false end
+			local ping = 0
+			pcall(function() ping = LocalPlayer:GetNetworkPing() end)
 			if not heldBefore then -- เพิ่งหยิบปืน: รอให้เซิร์ฟเวอร์เห็นปืนในมือก่อน ไม่งั้นนัดแรกหาย
-				local ping = 0
-				pcall(function() ping = LocalPlayer:GetNetworkPing() end)
 				task.wait(math.clamp(ping + 0.06, 0.08, 0.4))
 			end
-			local tr, tp
-			if onlyMurder or safeShoot then
-				local m = findRolePlayer("murder")
-				if m then tr = playerRoot(m) tp = m end
-			else
-				local r, _, p = Aim.nearest()
-				tr, tp = r, p
-			end
+			local gameCd = readGameCooldown(tool)
+			local cd = gameCd or learnedCd or GUN_CD_FALLBACK
+			local tr, tp = pickTarget()
 			if not (tr and tp) then
 				if not silent then toast("ไม่มีเป้าหมาย", "No target") end
 				return false
 			end
-			if Aim.busy then return false end
-			lastShot = os.clock()
-			local _, _, r2 = myParts()
-			myRoot = r2 or myRoot
-			local origin = myRoot.Position + Vector3.new(0, 1.5, 0)
-			local aim, aimBase = Aim.gunLead(tr, tp) -- คำนวณหลังรอทุกอย่างเสร็จ ใช้ตำแหน่งเป้าล่าสุด
-			if not silentAim then aim = aimBase end
-			-- โหมดปกติ: จุดนำหลังมุมแต่ตัวจริงเห็น ให้ใช้จุดตัวจริง (โหมดยิงทะลุไม่เช็กเส้น)
-			if aim ~= aimBase and not Aim.clear(origin, aim) and Aim.clear(origin, aimBase) then aim = aimBase end
-			-- กันกระสุนโดนคนดีที่ยืนขวางเส้นยิง
-			if safeShoot and Aim.blockedByInnocent(origin, aim, tp) then
-				lastShot = 0
-				if not silent then toast("มีคนดีขวางเส้นยิง ไม่ยิง", "Innocent in the line of fire, not shooting") end
-				return false
-			end
-			if not silentAim then
-				pcall(function() myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(aim.X, myRoot.Position.Y, aim.Z)) end)
-			end
-			local sentAt = os.clock()
-			local ok, how = Aim.fire(tool, "gun", origin, aim)
-			if not ok then return false end
-			local function shown()
-				if Shared.onShoot then pcall(Shared.onShoot, origin, aim, tp) end
-				if Shared.gunSkin then pcall(Shared.gunSkin.playSound, "shoot") end
-				if not silent then
-					toast("ยิงใส่ " .. tp.DisplayName .. " (" .. how .. ")", "Shot at " .. tp.DisplayName .. " (" .. how .. ")")
+			-- ยิงซ้ำเร็วหลังนัดที่ติด? ถ้านัดนี้ไม่ติด แปลว่าคูลดาวน์จริงยาวกว่าที่เราคิด
+			local afterRecent = lastConfirmed > 0 and (os.clock() - lastConfirmed) < cd + 1.5
+			local confirmed, sentAt, originUsed, aimUsed, cdHit = false, 0, nil, nil, false
+			for attempt = 1, 3 do
+				tr = playerRoot(tp)
+				local _, _, r2 = myParts()
+				myRoot = r2 or myRoot
+				if not (tr and myRoot) then break end
+				local origin = myRoot.Position + Vector3.new(0, 1.5, 0)
+				local _, aimBase = Aim.gunLead(tr, tp)
+				-- ส่งคำสั่งยิงจากจุด eye: คำนวณจุดนำใหม่ทุกครั้ง (เป้าขยับระหว่างที่เราวาร์ปไปยืน)
+				local function send(eye)
+					local a, b = Aim.gunLead(tr, tp)
+					if not silentAim then a = b end
+					if a ~= b and not Aim.clear(eye, a) and Aim.clear(eye, b) then a = b end
+					if safeShoot and Aim.blockedByInnocent(eye, a, tp) then return false, "innocent" end
+					if not silentAim then
+						local _, _, rr = myParts()
+						if rr then pcall(function() rr.CFrame = CFrame.lookAt(rr.Position, Vector3.new(a.X, rr.Position.Y, a.Z)) end) end
+					end
+					originUsed, aimUsed = eye, a
+					sentAt = os.clock()
+					return Aim.fire(tool, "gun", eye, a)
 				end
-			end
-			if not beamKnown then shown() return true end -- ไม่มีทางยืนยัน ใช้พฤติกรรมเดิม
-			task.spawn(function()
-				while lastBeam < sentAt and os.clock() - sentAt < 0.6 do task.wait(0.03) end
-				if lastBeam >= sentAt then
-					gunShapeLocked = true -- รูปแบบนี้ยิงออกจริง ล็อกไว้
-					shown()
-				else
-					if not gunShapeLocked then Shared.gunShape = (Shared.gunShape % 3) + 1 end
-					if not silent then
-							toast("ยิงไม่ออก (เซิร์ฟเวอร์ไม่ตอบ) ลองใหม่อีกครั้ง", "Shot not confirmed; try again")
+				local ok, how, viaWall = nil, nil, false
+				if throughWalls and not Aim.clear(origin, aimBase) then
+					local spot = Aim.openSpot(tr, aimBase, myRoot.Position)
+					if spot then
+						viaWall = true
+						ok, how = Aim.viaSpot(spot, function() return send(spot.Position + Vector3.new(0, 1.5, 0)) end)
 					end
 				end
-			end)
-			return true
+				if not viaWall then ok, how = send(origin) end
+				if how == "innocent" then
+					if not silent then toast("มีคนดีขวางเส้นยิง ไม่ยิง", "Innocent in the line of fire, not shooting") end
+					return false
+				end
+				if how == "busy" then return false end
+				if not ok then -- ส่งคำสั่งไม่ได้เลย: ลองวิธีถัดไป
+					Shared.gunMethod = (Shared.gunMethod or 1) + 1
+				elseif not beamKnown then -- ไม่มีทางยืนยัน ถือว่าส่งสำเร็จ
+					confirmed = true
+					break
+				else
+					local deadline = sentAt + math.clamp(ping * 2 + 0.4, 0.5, 1)
+					while lastBeam < sentAt and os.clock() < deadline do task.wait(0.03) end
+					if lastBeam >= sentAt then confirmed = true break end
+					if afterRecent and not gameCd then
+						learnedCd = math.min((learnedCd or cd) + 0.4, 8)
+						cdHit = true
+						gunReadyAt = math.max(lastConfirmed + learnedCd, os.clock() + 0.2)
+						break
+					end
+					if not gunShapeLocked and not viaWall then
+						Shared.gunShape = (Shared.gunShape % 3) + 1
+						Shared.gunMethod = (Shared.gunMethod or 1) + 1
+					end
+				end
+				if attempt < 3 then task.wait(0.3) end
+			end
+			if confirmed then
+				gunShapeLocked = true -- วิธีนี้ยิงออกจริง ล็อกไว้
+				lastConfirmed = sentAt
+				gunReadyAt = sentAt + cd
+				if Shared.onShoot and originUsed and aimUsed then pcall(Shared.onShoot, originUsed, aimUsed, tp) end
+				if Shared.gunSkin then pcall(Shared.gunSkin.playSound, "shoot") end
+				if not silent then toast("ยิงใส่ " .. tp.DisplayName, "Shot at " .. tp.DisplayName) end
+				return true
+			end
+			if cdHit then
+				if not silent then
+					local left = math.max(gunReadyAt - os.clock(), 0)
+					toast(string.format("ยังติดคูลดาวน์ของเกม รออีก %.1f วิ", left), string.format("Still on the game's cooldown: %.1f s left", left))
+				end
+				return false
+			end
+			if gunReadyAt <= os.clock() then gunReadyAt = os.clock() + 0.4 end
+			if not silent then toast("ยิงไม่ออก (เซิร์ฟเวอร์ไม่ตอบ) ลองใหม่อีกครั้ง", "Shot not confirmed; try again") end
+			return false
+		end
+
+		local function shootNearest(silent)
+			if shooting then return false end
+			shooting = true
+			local ok, res = pcall(shootOnce, silent)
+			shooting = false
+			return ok and res == true
 		end
 
 Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
@@ -5390,6 +5488,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		K.slider("หน่วงเวลายิงอัตโนมัติ (วินาที)", "Auto shoot delay (s)", 0.1, 2, autoDelay, function(v) return string.format("%.2f s", v) end, function(v) autoDelay = v end)
 		K.slider("ระยะยิงสูงสุด (0 = ไม่จำกัด)", "Auto shoot max range (0 = unlimited)", 0, 300, 0, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) autoRange = math.floor(v + 0.5) end)
 		K.toggle("เช็กเส้นสายตา (ไม่ยิงทะลุกำแพง)", "Line-of-sight check (no shooting through walls)", false, function(v) autoLos = v end)
+		K.toggle("ยิงทะลุกำแพง (ไปยืนจุดที่เห็นฆาตกรชั่วคราว ยิง แล้วกลับที่เดิม)", "Shoot through walls (briefly stand where the murderer is visible, shoot, then return)", true, function(v) throughWalls = v end)
 		K.slider("ความแรงการเล็งนำเป้า (เท่าของปิง 0 = ไม่นำ)", "Gun lead strength (x ping, 0 = none)", 0, 2, 1, function(v) return string.format("x%.2f", v) end, function(v) Aim.gun.lead = v end)
 
 		-- sheriff mode (full set): when a gun is on the ground and we hold no weapon, grab it; once we have it, shoot the murderer
@@ -9086,11 +9185,14 @@ mkFloatBtn(panicGui, -230, "Murderer", turnOffAll, "PANIC OFF")
 	end
 
 	local function newWeaponSkin(cfg)
-		local S = {on = false, id = cfg.id, model = nil, base = 1, scale = 1, rx = 0, ry = 0, rz = 0, hidden = {}, hiddenFx = {}, lastRef = nil, lastCont = nil, conn = nil, loadId = nil,
+		local S = {on = false, gen = 0, id = cfg.id, model = nil, base = 1, scale = 1, rx = 0, ry = 0, rz = 0, hidden = {}, hiddenFx = {}, lastRef = nil, lastCont = nil, conn = nil, loadId = nil,
 			tint = "Original", baseColor = {}, lastRel = CFrame.new(), thrownConn = nil,
 			autoFit = true, fitRot = CFrame.new(), fitScale = 1, fitFor = nil,
 			upos = Vector3.zero, urot = CFrame.new(), tipFlip = false}
 		local folder
+		-- Hold-pose fix per skin id. EMPTY on purpose: no id has been confirmed in the live game as facing the wrong way.
+		-- When one is found, add  ["<assetId>"] = {flip = true}  (tip/grip swapped) and/or  {roll = 90}  (degrees around the long axis).
+		local SKIN_FIX = {}
 
 		local function ensureFolder()
 			if folder and folder.Parent then return folder end
@@ -9105,15 +9207,21 @@ mkFloatBtn(panicGui, -230, "Murderer", turnOffAll, "PANIC OFF")
 		end
 
 		-- builds S.model for S.id; returns true when a model is ready
-		local function load()
-			if S.model and S.loadId == S.id then return true end
+		-- wantId = id to build, token = S.gen at the time of the call. A newer setOn()/setId() bumps S.gen, so a slow load that
+		-- finishes late throws its model away (returns nil) instead of leaving a second frozen copy behind (the "stacked skins" bug)
+		local function load(wantId, token)
+			if S.model and S.loadId == wantId then return true end
 			if S.model then S.model:Destroy() S.model = nil end
 			S.fitFor, S.fitRot, S.fitScale = nil, CFrame.new(), 1
 			S.fitSrc, S.fitB1, S.fitA1 = nil, nil, nil
 			S.grip, S.hasOwnSound = nil, false
 			local obj
-			local ok, res = pcall(function() return game:GetObjects("rbxassetid://" .. S.id) end)
+			local ok, res = pcall(function() return game:GetObjects("rbxassetid://" .. wantId) end)
 			if ok and type(res) == "table" and res[1] then obj = res[1] end
+			if token ~= S.gen then
+				if obj then pcall(function() obj:Destroy() end) end
+				return nil
+			end
 			-- ถ้าสกินเป็น Tool: ใช้ Grip ของมันวางท่าถือเหมือนที่เอนจินวางให้ (ท่าที่ผู้สร้างตั้งไว้) แทนการเดาแกน
 			if obj and obj:IsA("Tool") then pcall(function() S.grip = obj.Grip end) end
 			if obj then
@@ -9133,7 +9241,7 @@ mkFloatBtn(panicGui, -230, "Murderer", turnOffAll, "PANIC OFF")
 					-- fallback: the ID is a mesh. A real MeshPart (CreateMeshPartAsync) has the mesh's true size and its centre on the
 					-- part origin, like the game's own Handle, so it lines up in the hand; SpecialMesh is the last resort
 					local p
-					local okM, mp = pcall(function() return game:GetService("AssetService"):CreateMeshPartAsync("rbxassetid://" .. S.id) end)
+					local okM, mp = pcall(function() return game:GetService("AssetService"):CreateMeshPartAsync("rbxassetid://" .. wantId) end)
 					if okM and typeof(mp) == "Instance" and mp:IsA("MeshPart") then
 						p = mp
 					else
@@ -9141,7 +9249,7 @@ mkFloatBtn(panicGui, -230, "Murderer", turnOffAll, "PANIC OFF")
 						p.Size = Vector3.new(1, 1, 1)
 						local sm = Instance.new("SpecialMesh")
 						sm.MeshType = Enum.MeshType.FileMesh
-						sm.MeshId = "rbxassetid://" .. S.id
+						sm.MeshId = "rbxassetid://" .. wantId
 						sm.Parent = p
 					end
 					p.Color = Color3.fromRGB(165, 170, 180) -- a bare mesh has no texture: neutral metal until a tint is picked
@@ -9182,7 +9290,9 @@ mkFloatBtn(panicGui, -230, "Murderer", turnOffAll, "PANIC OFF")
 					if not d.Looped then S.hasOwnSound = true end
 				end
 			end
-			S.model, S.loadId = model, S.id
+			if token ~= S.gen then model:Destroy() return nil end -- superseded while building
+			if S.model then S.model:Destroy() S.model = nil end
+			S.model, S.loadId = model, wantId
 			pcall(function() S.base = model:GetScale() end)
 			sizeUp(model)
 			return true
@@ -9389,12 +9499,15 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 							end
 						end
 					end
+					local fix = SKIN_FIX[tostring(S.id)]
+					if fix and fix.flip then skinSign = -skinSign end
 					local i1 = AXV[b1] * (realSign * skinSign)
 					local i2 = AXV[b2]
 					local i3 = i1:Cross(i2) * AXV[a1]:Cross(AXV[a2]):Dot(AXV[a3])
 					local cols = {}
 					cols[a1], cols[a2], cols[a3] = i1, i2, i3
 					S.fitRot = CFrame.fromMatrix(Vector3.zero, cols[1], cols[2], cols[3])
+					if fix and fix.roll then S.fitRot = CFrame.fromAxisAngle(AXV[b1], math.rad(fix.roll)) * S.fitRot end
 					local ml = comp(ms, a1) / (S.scale * S.fitScale)
 					if ml > 0.01 then S.fitScale = math.clamp(comp(src.Size, b1) / ml, 0.5, 3) end
 					S.fitUnitLen, S.fitB1, S.fitSign, S.fitA1, S.skinSign = ml, b1, realSign, a1, skinSign
@@ -9421,6 +9534,8 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 			end
 			function S.setOn(v, row)
 			v = (v == true)
+			S.gen = S.gen + 1 -- every call invalidates any load still running from an earlier call
+			local token = S.gen
 			S.on = v
 			if S.conn then S.conn:Disconnect() S.conn = nil end
 			if S.charConn then S.charConn:Disconnect() S.charConn = nil end
@@ -9430,9 +9545,12 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 				if S.model then S.model.Parent = nil end
 				return
 			end
+			-- the fake black gun skin draws on the same gun: it steps aside so the two never overlap
+			if cfg.kind == "gun" then pcall(function() if GunSkin.on then GunSkin.set(false) end end) end
 			task.spawn(function()
-				local ok = load()
-				if not S.on then return end -- switched off while loading
+				local ok = load(S.id, token)
+				if token ~= S.gen or not S.on then return end -- superseded or switched off while loading
+				if ok == nil then return end
 				if not ok then
 					S.on = false
 					if row then row.set(false) end
@@ -9440,6 +9558,7 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 					return
 				end
 				S.applyTint()
+				if S.conn then S.conn:Disconnect() end
 				S.conn = RunService.RenderStepped:Connect(function() pcall(step) end)
 				-- respawn / new round: forget the old character's hidden parts so the new tools get hidden and re-fitted
 				S.charConn = LocalPlayer.CharacterAdded:Connect(function()
@@ -9512,24 +9631,19 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 			local dir = m.PrimaryPart.CFrame:VectorToWorldSpace(AXV[a1]) * sign
 			return bcf.Position + dir * (comp(ms, a1) / 2)
 		end
+		-- only the choice is stored: id, colour, on/off. Size / position / rotation are not adjustable any more, so an old
+		-- adjustment from a previous version can never come back and put the skin in a wrong pose.
 		function S.export()
-			return {id = S.id, scale = S.scale, tint = S.tint, autoFit = S.autoFit, flip = S.tipFlip, on = S.on,
-				pos = {S.upos.X, S.upos.Y, S.upos.Z}, rot = {S.urot:GetComponents()}}
+			return {id = S.id, tint = S.tint, on = S.on}
 		end
 		function S.import(t)
 			if type(t) ~= "table" then return false end
 			local idStr = tostring(t.id or ""):gsub("%D", "")
 			if idStr ~= "" then S.setId(idStr) end
-			S.scale = math.clamp(tonumber(t.scale) or 1, 0.2, 4)
+			S.scale, S.autoFit, S.tipFlip = 1, true, false
+			S.upos, S.urot = Vector3.zero, CFrame.new()
 			S.tint = (type(t.tint) == "string") and t.tint or "Original"
-			S.autoFit = (t.autoFit ~= false)
-			S.tipFlip = (t.flip == true)
 			S.fitFor = nil
-			if type(t.pos) == "table" and #t.pos == 3 then S.upos = Vector3.new(t.pos[1], t.pos[2], t.pos[3]) end
-			if type(t.rot) == "table" and #t.rot == 12 then
-				local okR, cf = pcall(function() return CFrame.new(table.unpack(t.rot)) end)
-				if okR then S.urot = cf.Rotation end
-			end
 			if S.model then sizeUp(S.model) S.applyTint() end
 			return true
 		end
@@ -10467,42 +10581,19 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 			K.section("// " .. th, "// " .. en)
 			local row
 			row = K.toggle("ใช้โมเดลนี้แทน (ตอนถือ + ตอนติดเอว/หลัง)", en .. " model: replace the look (held + on waist/back)", false, function(v) if v and Shared.Viz then Shared.Viz.setSlot(kind, true) end S.setOn(v, row) end)
-			local box = K.input("ไอดีโมเดล", "Model ID", S.id, S.id, function(t)
-				local was = S.setId(t)
-				if was then
-					if Shared.Viz then Shared.Viz.setSlot(kind, true) end S.setOn(true, row)
+			local box = K.input("ไอดีโมเดล (พิมพ์แล้วสวมทันที)", "Model ID (wears right away)", S.id, S.id, function(t)
+				local before = S.id
+				S.setId(t)
+				if S.id ~= before then
+					if Shared.Viz then Shared.Viz.setSlot(kind, true) end
+					S.setOn(true, row)
+					pcall(row.set, true)
 				end
 			end)
-			local scaleSl = K.slider("ขนาดโมเดล (เท่า)", "Model size (x)", 0.2, 4, 1, function(v) return string.format("x%.2f", v) end, function(v) S.setScale(v) end)
-			K.toggle("จัดท่าถือ/ขนาดให้เหมือนอาวุธปกติอัตโนมัติ (" .. en .. ")", "Auto-fit to the normal weapon in hand (" .. en .. ")", true, function(v) S.setAutoFit(v) end)
 			local dd = K.dropdown("สีโมเดล (ใช้กับเมชเปล่า / Chroma = สีรุ้งวนเอง)", "Model colour (for bare meshes / Chroma = cycling hue)", TINT_OPTIONS, "Original", function(name) S.setTint(name) end)
-			-- position + rotation adjust, in the held weapon's own axes (the skin follows the real handle, so these stay correct in the hand)
-			local moveStep = 0.2
-			K.slider("ระยะขยับต่อครั้ง (สตั๊ด)", "Move step (studs)", 0.02, 1, 0.2, function(v) return string.format("%.2f", v) end, function(v) moveStep = v end)
-			K.buttons({
-				{"ขยับ X −", "Move X −", function() S.nudge(-moveStep, 0, 0) end},
-				{"ขยับ X +", "Move X +", function() S.nudge(moveStep, 0, 0) end},
-			})
-			K.buttons({
-				{"ขยับ Y − (ลง)", "Move Y − (down)", function() S.nudge(0, -moveStep, 0) end},
-				{"ขยับ Y + (ขึ้น)", "Move Y + (up)", function() S.nudge(0, moveStep, 0) end},
-			})
-			K.buttons({
-				{"ขยับ Z −", "Move Z −", function() S.nudge(0, 0, -moveStep) end},
-				{"ขยับ Z +", "Move Z +", function() S.nudge(0, 0, moveStep) end},
-			})
-			K.buttons({
-				{"หมุนแกน X 90°", "Rotate X 90°", function() S.rot90(1) end},
-				{"หมุนแกน Y 90°", "Rotate Y 90°", function() S.rot90(2) end},
-				{"หมุนแกน Z 90°", "Rotate Z 90°", function() S.rot90(3) end},
-			})
-			K.buttons({
-				{"พลิกหัว-ท้าย 180°", "Flip tip / grip 180°", function() S.flipTip() end},
-				{"รีเซ็ตตำแหน่ง+การหมุน", "Reset position + rotation", function() S.resetAdjust() end},
-			})
-			K.status("เห็นแค่ในเครื่องเรา คนอื่นยังเห็นอาวุธเดิม ถ้าโมเดลหันผิดทางให้กดหมุนจนตรง ใช้ท่าเดียวกันทั้งตอนถือและตอนติดเอว/หลัง ต้องใช้ executor ที่มี game:GetObjects (ถ้าไม่มี จะลองใช้ไอดีเป็นมีชนิดเมช) ชื่อออบเจ็กต์ตำแหน่งเอว/หลังมาจากดัมพ์ ยังไม่ได้ยืนยันกับเกมจริง",
-				"Visible only on your screen; other players still see the normal weapon. If the model faces the wrong way, rotate it until it lines up; one rotation is shared by held and waist/back. Needs an executor with game:GetObjects (otherwise the ID is tried as a mesh). The waist/back object names come from the dump and are not verified against the live game", 90)
-			return {row = row, box = box, dd = dd, scale = scaleSl}
+			K.status("เห็นแค่ในเครื่องเรา คนอื่นยังเห็นอาวุธเดิม ท่าถือจัดให้เองตามอาวุธจริง (ไม่มีปรับขนาด/องศา) ใช้ได้ทั้งตอนถือและตอนติดเอว/หลัง ต้องใช้ executor ที่มี game:GetObjects",
+				"Visible only on your screen; other players still see the normal weapon. The hold pose is fitted to the real weapon automatically (no size / angle controls). Works held and on the waist / back. Needs an executor with game:GetObjects", 60)
+			return {row = row, box = box, dd = dd}
 		end
 
 		-- collapsed category (click the header to open): one button per skin, two per row; a click wears it right away
@@ -10623,8 +10714,8 @@ local vizToggles, vizRenders = {}, {}
 				if type(d) == "table" and S.import(d) then
 					if ctl.box then ctl.box.Text = S.id end
 					pcall(function() ctl.dd:Set(S.tint) end)
-					pcall(function() ctl.scale:Set(S.scale) end)
 					if d.on == true then
+						if Shared.Viz then pcall(Shared.Viz.setSlot, (S == knife) and "Knife" or "Gun", true) end
 						S.setOn(true, ctl.row)
 						pcall(ctl.row.set, true)
 					end
@@ -10647,10 +10738,12 @@ local vizToggles, vizRenders = {}, {}
 		addCatalog(skinKit, knife, knifeCtl, "2 · หมวดมีดและอาวุธระยะประชิด (Knives & Melee)", "2 · Knives & Melee", KNIFE_CATALOG, "Knife")
 		gunCtl = addRows(skinKit, gun, "3 · สกินปืน (โมเดล)", "3 · GUN SKIN", "Gun")
 		addCatalog(skinKit, gun, gunCtl, "4 · หมวดปืน (Guns)", "4 · Guns", GUN_CATALOG, "Gun")
-		skinKit.section("// 5 · บันทึกสกิน (ใช้ต่อหลังรีจอย / รอบใหม่)", "// 5 · SAVE SKINS (kept after rejoin / new round)")
+		local autoRow
+		skinKit.section("// 5 · บันทึกสกิน (ใช้ทุกครั้งที่รันสคริปต์)", "// 5 · SAVE SKINS (worn every time the script runs)")
 		skinKit.buttons({
-			{"บันทึกสกินนี้ (ใช้หลังรีจอย)", "Save these skins (use after rejoin)", function()
+			{"บันทึกสกินนี้ (ใช้ทุกครั้งหลังรัน)", "Save these skins (worn on every run)", function()
 				local okS = saveSkins()
+				if okS then saveSetting("autoSkin", true) if autoRow then pcall(autoRow.set, true) end end -- saving = use it from now on
 				toast(okS and "บันทึกสกินแล้ว" or "บันทึกไม่ได้ (executor ไม่มีไฟล์)", okS and "Skins saved" or "Save failed (no file access)")
 			end},
 			{"ลบสกินที่บันทึก", "Clear saved skins", function()
@@ -10658,11 +10751,11 @@ local vizToggles, vizRenders = {}, {}
 				toast(okC and "ลบแล้ว" or "ลบไม่ได้", okC and "Cleared" or "Clear failed")
 			end},
 		})
-		skinKit.toggle("ใช้สกินที่บันทึกอัตโนมัติทุกครั้งที่รันสคริปต์", "Auto-use saved skins every time the script runs", readSettings().autoSkin == true, function(v) saveSetting("autoSkin", v) end)
+		autoRow = skinKit.toggle("ใช้สกินที่บันทึกอัตโนมัติทุกครั้งที่รันสคริปต์", "Auto-use saved skins every time the script runs", readSettings().autoSkin ~= false, function(v) saveSetting("autoSkin", v) end)
 		knife.watchThrown()
 		do
 			local sv = readSettings()
-			if sv.autoSkin == true or sv.autoLoad == true then task.defer(applySaved) end
+			if sv.autoSkin ~= false or sv.autoLoad == true then task.defer(applySaved) end -- default ON: nothing happens until skins have been saved
 		end
 Shared.knifeSkin = knife -- the thrown-knife overlay and the throw sound use this model
 		Shared.gunSkin = gun -- the shot sound uses this model
@@ -12736,7 +12829,7 @@ local function buildMain()
 	saveSec:Toggle({Name = "Auto Load Saved Features", Description = "Turns the saved switches on automatically every time the script runs.", Default = readSettings().autoLoad == true, NoSave = true, Callback = function(v)
 		saveSetting("autoLoad", v)
 	end})
-	saveSec:Toggle({Name = "Auto Load Saved Skins", Description = "Puts your saved knife / gun skins back on every time the script runs (save them in the Skin tab).", Default = readSettings().autoSkin == true, NoSave = true, Callback = function(v)
+	saveSec:Toggle({Name = "Auto Load Saved Skins", Description = "Puts your saved knife / gun skins back on every time the script runs (save them in the Skin tab).", Default = readSettings().autoSkin ~= false, NoSave = true, Callback = function(v)
 		saveSetting("autoSkin", v)
 	end})
 	clearBtn = saveSec:Button({Name = "Clear Saved Features", Callback = function()
@@ -13035,7 +13128,6 @@ task.spawn(fetchGeo) -- country / time zone lookup, started after loading so it 
 pcall(function()
 	if typeof(getgenv) == "function" then getgenv().PremiumHub = hub end
 end)
-
 ]==========]
 
 SRC[2] = [==========[
