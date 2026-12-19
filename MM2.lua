@@ -15,7 +15,7 @@ local CONFIG = {
 	DefaultLang = "th",
 }
 
-local SRC = {} -- filled at the very bottom of this file: SRC[1] = MM2.txt, SRC[2] = MM2_V2.lua
+local SRC = {} -- filled at the very bottom of this file: SRC[1] = MM2_V1.lua (Version 1), SRC[2] = Version 2
 
 -- ============================ TEXT ============================
 local T = {
@@ -511,7 +511,7 @@ task.spawn(function()
 end)
 
 -- ============================ EMBEDDED SCRIPTS ============================
--- SRC[1] = MM2_V2.lua patched (Version 1)   SRC[2] = Version 2 (Standard)
+-- SRC[1] = MM2_V1.lua (Version 1, fling / gun settings / skin sounds update)   SRC[2] = Version 2 (Standard)
 SRC[1] = [==========[
 --[[
 	Premium Hub UI  (single file, Luau, client side)
@@ -540,7 +540,7 @@ SRC[1] = [==========[
 -- =============================== CONFIG ===============================
 local CONFIG = {
 	HubName = "NEXORA Hub",                       -- shown next to the logo and on the loading screen
-	Version = "v1.0.0",
+	Version = "v1.0.0", -- MM2_V1
 	LogoId = "rbxassetid://86383017875768", -- top-left logo
 	Subtitle = "Premium",                  -- small text next to the version chip
 	DiscordInvite = "https://discord.gg/vHRMNpDsQ4", -- purple Discord button (top of the sidebar): copies this link and tries to open it
@@ -3247,7 +3247,7 @@ local function buildGames(Hub)
 		local token = 0
 		local touchTok = 0
 		local dur = 4
-		local power = 1 -- ระดับแรงฟลิ้ง 1-10 (คูณความเร็วที่ใช้ชน + ความเร็วหมุน)
+		local power = 6 -- ระดับแรงฟลิ้ง 1-20: Lv 1-10 คูณความเร็วชน/หมุน, Lv 11-20 เพิ่มจำนวนครั้งที่ตีต่อเฟรม + ระยะกวาด (ไม่เพิ่มความเร็วเกิน 10 เท่า กันฟิสิกส์พัง)
 		local setStatus = K.status("พร้อม", "Ready")
 
 		-- จุดศูนย์กลางแมพ ใช้กำหนดทิศ "ออกนอกแมพ" (ถ้าไม่มีแมพใช้จุดที่เรายืนอยู่)
@@ -3471,6 +3471,8 @@ local function findTarget(target, rt)
 			local mode = 1
 			local modeStep = math.clamp(seconds / 3, 0.5, 1.2) -- เวลาต่อโหมด: ลองครบ 3 โหมดภายในเวลาที่ตั้ง
 			local maxMove = 0 -- ระยะที่เป้าหมายขยับจากจุดเริ่มสูงสุด ใช้ตรวจว่าฟลิ้งติดจริงไหม
+			local pv = math.min(power, 10) -- ตัวคูณความเร็ว (เพดาน 10 เท่า: เกินนี้ฟิสิกส์ของเราเองมีโอกาส NaN แล้วตัวละครหาย)
+			local reach = 1 + (power - 1) / 20 -- ระดับสูง = กวาดกว้างขึ้น
 			local t0 = os.clock()
 			pcall(function()
 				while os.clock() - t0 < seconds and token == rt and gui.Parent do
@@ -3499,24 +3501,26 @@ local function findTarget(target, rt)
 						if not (root.Parent and troot.Parent) then return end
 						local tp = troot.Position
 						if mode == 1 then
-							root.CFrame = CFrame.new(tp) * CFrame.new(offsets[oi] + lead) * CFrame.Angles(math.rad(angle), math.rad(angle * 0.5), 0)
-							root.AssemblyLinearVelocity = Vector3.new(9e7, 9e8, 9e7) * power
-							root.AssemblyAngularVelocity = Vector3.new(9e8, 9e8, 9e8) * power
+							root.CFrame = CFrame.new(tp) * CFrame.new(offsets[oi] * reach + lead) * CFrame.Angles(math.rad(angle), math.rad(angle * 0.5), 0)
+							root.AssemblyLinearVelocity = Vector3.new(9e7, 9e8, 9e7) * pv
+							root.AssemblyAngularVelocity = Vector3.new(9e8, 9e8, 9e8) * pv
 						elseif mode == 2 then
 							local dir = CFrame.Angles(0, math.rad(angle), 0).LookVector
 							root.CFrame = CFrame.new(tp - dir * 2.2 + Vector3.new(0, 0.5, 0), tp)
-							root.AssemblyLinearVelocity = (dir * 4e4 + Vector3.new(0, 2e3, 0)) * power
-							root.AssemblyAngularVelocity = Vector3.new(0, 2e4, 0) * power
+							root.AssemblyLinearVelocity = (dir * 4e4 + Vector3.new(0, 2e3, 0)) * pv
+							root.AssemblyAngularVelocity = Vector3.new(0, 2e4, 0) * pv
 						else
 							root.CFrame = CFrame.new(tp + Vector3.new(0, 2.6, 0)) * CFrame.Angles(0, math.rad(angle), 0)
-							root.AssemblyLinearVelocity = Vector3.new(0, -4e4, 0) * power
-							root.AssemblyAngularVelocity = Vector3.new(1e4, 2e4, 1e4) * power
+							root.AssemblyLinearVelocity = Vector3.new(0, -4e4, 0) * pv
+							root.AssemblyAngularVelocity = Vector3.new(1e4, 2e4, 1e4) * pv
 						end
 					end
 					hit()
 					RunService.Stepped:Wait()
 					hit()
 					RunService.Heartbeat:Wait()
+					hit()
+					if power >= 8 then RunService.RenderStepped:Wait() hit() end -- Lv 8+: ตีเพิ่มอีกจังหวะต่อเฟรม
 				end
 			end)
 
@@ -3632,7 +3636,7 @@ local function findTarget(target, rt)
 			end},
 		})
 		K.slider("เวลาต่อคน (วินาที)", "Time per player (s)", 2, 10, dur, function(v) return string.format("%.1f s", v) end, function(v) dur = v end)
-		K.slider("ระดับแรงฟลิ้ง (ยิ่งสูงยิ่งเหวี่ยงแรง/ไกล)", "Fling power level (higher = launches harder / farther)", 1, 10, power, function(v) return string.format("Lv %d", math.floor(v + 0.5)) end, function(v) power = math.clamp(math.floor(v + 0.5), 1, 10) end)
+		K.slider("ระดับแรงฟลิ้ง (ยิ่งสูงยิ่งเหวี่ยงแรง/ไกล)", "Fling power level (1-10 = speed, 11-20 = more hits per frame + wider sweep)", 1, 20, power, function(v) return string.format("Lv %d", math.floor(v + 0.5)) end, function(v) power = math.clamp(math.floor(v + 0.5), 1, 20) end)
 
 		-- รายชื่อผู้เล่น: รูปหัวตัวละคร + ชื่อ (สีตามบทบาท) + ปุ่มฟลิ้งข้างๆ
 		K.section("// เลือกผู้เล่น", "// PICK A PLAYER")
@@ -3688,25 +3692,41 @@ local function findTarget(target, rt)
 		K.toggle("กันโดนฟลิ้ง (ปิดการชนคนอื่น + กันกระเด็น)", "Anti-fling (no collision with others + velocity guard)", false, function(v) if Shared.antiFling then Shared.antiFling(v) end end)
 
 		K.section("// ตัวฟลิ้งเดินชน", "// WALK FLING")
-		K.toggle("เดินชนใครแล้วคนนั้นกระเด็น", "Walk into players to fling them", false, function(v)
+		K.toggle("เดินชนใครแล้วคนนั้นกระเด็น (เดินปกติได้ ตัวไม่ค้าง)", "Walk into players to fling them (you keep walking normally)", false, function(v)
 			touchTok = touchTok + 1
 			if not v then return end
 			local my = touchTok
 			task.spawn(function()
+				-- เดิมยิงความเร็วใส่ตัวเราทุกเฟรมแล้วเขียนทับความเร็วเดินกลับ ตัวเลยค้างอยู่กับที่ ตอนนี้ทำเฉพาะตอนมีคนอยู่ในระยะ
+				local RANGE = 7
 				while touchTok == my and gui.Parent do
 					local _, hum, root = myParts()
-					if root and hum and hum.Health > 0 then
-						pcall(function()
-							local vel = root.AssemblyLinearVelocity
-							root.AssemblyLinearVelocity = vel * (10000 * power) + Vector3.new(0, 10000 * power, 0)
-							RunService.RenderStepped:Wait()
-							root.AssemblyLinearVelocity = vel
-							RunService.Stepped:Wait()
-							root.AssemblyLinearVelocity = vel + Vector3.new(0, 0.1, 0)
-						end)
-					else
-						RunService.Heartbeat:Wait()
+					if root and hum and hum.Health > 0 and not Shared.flinging then
+						local target, best = nil, RANGE
+						for _, pl in ipairs(others()) do
+							local tr = playerRoot(pl)
+							if tr then
+								local d = (tr.Position - root.Position).Magnitude
+								if d < best then best, target = d, tr end
+							end
+						end
+						if target then
+							pcall(function()
+								local vel, ang = root.AssemblyLinearVelocity, root.AssemblyAngularVelocity
+								local dir = Vector3.new(target.Position.X - root.Position.X, 0, target.Position.Z - root.Position.Z)
+								dir = (dir.Magnitude > 0.1) and dir.Unit or root.CFrame.LookVector
+								local k = 1e4 * math.min(power, 10)
+								root.AssemblyLinearVelocity = dir * k + Vector3.new(0, k, 0)
+								root.AssemblyAngularVelocity = Vector3.new(k, k, k)
+								RunService.RenderStepped:Wait()
+								root.AssemblyLinearVelocity = vel -- คืนความเร็วเดินทันที ตัวเราไม่ปลิว
+								root.AssemblyAngularVelocity = ang
+								RunService.Stepped:Wait()
+								root.AssemblyLinearVelocity = vel + Vector3.new(0, 0.1, 0)
+							end)
+						end
 					end
+					RunService.Heartbeat:Wait()
 				end
 			end)
 		end)
@@ -4253,10 +4273,10 @@ Shared.pull = pullGun -- hotkey (see Imported)
 	-- ปืนเป็นแบบยิงโดนทันที (ไม่มีเวลากระสุนบิน) เลยนำเป้าแค่ช่วงปิง + หน่วงการแสดงผล ไม่บวก ระยะ/ความเร็วกระสุน เหมือนของเดิม
 	-- ความเร็วเป้าใช้ตำแหน่งจริงย้อนหลัง (histVelocity) ไม่ใช้ AssemblyLinearVelocity ที่นิ่ง/กระตุก เล็งกลางลำตัวเพราะโดนง่ายกว่าหัวตอนเป้าขยับ
 	-- (ข้อสมมติเรื่องยิงโดนทันทีและช่วงหน่วง 0.05 วิ ยังไม่ได้ยืนยันกับเกมจริง ปรับความแรงได้ที่สไลเดอร์)
-	Aim.gun = {lead = 1, extra = 0.1} -- extra 0.1 วิ = ดีเลย์ที่เรามองเห็นคนอื่นช้ากว่าเซิร์ฟเวอร์ (ค่าเดา ยังไม่ได้ยืนยันกับเกม) ปรับได้ที่สไลเดอร์
+	Aim.gun = {lead = 1, extra = 0.1, maxT = 0.4, part = "Torso", losFirst = false} -- extra 0.1 วิ = ดีเลย์ที่เรามองเห็นคนอื่นช้ากว่าเซิร์ฟเวอร์ (ค่าเดา ยังไม่ได้ยืนยันกับเกม) ปรับได้ที่สไลเดอร์
 	function Aim.gunPoint(tr, tp)
 		local ch = tp and tp.Character
-		local part = ch and (ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso"))
+		local part = ch and ((Aim.gun.part == "Head" and ch:FindFirstChild("Head")) or ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso"))
 		return (part and part.Position) or (tr.Position + Vector3.new(0, 0.5, 0))
 	end
 	-- คืน (จุดเล็งที่นำแล้ว, จุดกลางลำตัวตอนนี้)
@@ -4287,7 +4307,7 @@ Shared.pull = pullGun -- hotkey (see Imported)
 		if v.Magnitude > 24 then v = v.Unit * 24 end   -- เดินปกติ 16 สตั๊ด/วิ
 		local ping = 0
 		pcall(function() ping = LocalPlayer:GetNetworkPing() end)
-		local t = math.clamp((ping + Aim.gun.extra) * Aim.gun.lead, 0, 0.4)
+		local t = math.clamp((ping + Aim.gun.extra) * Aim.gun.lead, 0, Aim.gun.maxT)
 		local aim = base + v * t
 		if not grounded then aim = aim - Vector3.new(0, 0.5 * workspace.Gravity * t * t, 0) end
 		return aim, base
@@ -5215,7 +5235,8 @@ Shared.pull = pullGun -- hotkey (see Imported)
 		-- ===== คูลดาวน์ปืนตามของเกม =====
 		-- 1) อ่านจากตัวปืนที่เกมใส่ไว้: Attribute / NumberValue ที่ชื่อมี cooldown, reload หรือ delay
 		-- 2) ถ้าเกมไม่ให้ค่า: ใช้ GUN_CD_FALLBACK ซึ่งเป็นค่าเดา ยังไม่ได้ยืนยันกับเกมจริง (ใช้กับออโต้/กดค้างเท่านั้น ปุ่มกดเองยิงทุกครั้ง)
-		local GUN_CD_FALLBACK = 2.5
+		local GUN_CD_FALLBACK = 2.5 -- ปรับได้ที่สไลเดอร์ "คูลดาวน์ปืน"
+		local useGameCd = true
 		local gunReadyAt, lastSentAt = 0, 0
 		local shooting = false
 		local function cdName(n)
@@ -5237,6 +5258,28 @@ Shared.pull = pullGun -- hotkey (see Imported)
 				local m = findRolePlayer("murder")
 				if m then return playerRoot(m), m end
 				return nil
+			end
+			if Aim.gun.losFirst then -- เหมือนมีด: เลือกคนที่ไม่มีกำแพงบังก่อน
+				local _, _, myRoot = myParts()
+				if myRoot then
+					local ex = {}
+					for _, q in ipairs(Players:GetPlayers()) do
+						if q.Character then ex[#ex + 1] = q.Character end
+					end
+					local rp = RaycastParams.new()
+					rp.FilterType = Enum.RaycastFilterType.Exclude
+					rp.FilterDescendantsInstances = ex
+					local origin = myRoot.Position + Vector3.new(0, 1.5, 0)
+					local best, bestD
+					for _, pl in ipairs(others()) do
+						local rr, hh = playerRoot(pl)
+						if rr and hh and hh.Health > 0 and not workspace:Raycast(origin, rr.Position - origin, rp) then
+							local d = (rr.Position - myRoot.Position).Magnitude
+							if not bestD or d < bestD then best, bestD = pl, d end
+						end
+					end
+					if best then return playerRoot(best), best end
+				end
 			end
 			local r, _, p = Aim.nearest()
 			return r, p
@@ -5288,7 +5331,7 @@ Shared.pull = pullGun -- hotkey (see Imported)
 				if not silent then toast("ส่งคำสั่งยิงไม่ออก ลองใหม่อีกครั้ง", "Could not send the shot; try again") end
 				return false
 			end
-			local cd = readGameCooldown(tool) or GUN_CD_FALLBACK
+			local cd = (useGameCd and readGameCooldown(tool)) or GUN_CD_FALLBACK
 			local prevSent = lastSentAt
 			lastSentAt = sentAt
 			gunReadyAt = sentAt + cd
@@ -5384,6 +5427,14 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		K.slider("ระยะยิงสูงสุด (0 = ไม่จำกัด)", "Auto shoot max range (0 = unlimited)", 0, 300, 0, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) autoRange = math.floor(v + 0.5) end)
 		K.toggle("เช็กเส้นสายตา (ไม่ยิงทะลุกำแพง)", "Line-of-sight check (no shooting through walls)", false, function(v) autoLos = v end)
 		K.slider("ความแรงการเล็งนำเป้า (เท่าของปิง 0 = ไม่นำ)", "Gun lead strength (x ping, 0 = none)", 0, 2, 1, function(v) return string.format("x%.2f", v) end, function(v) Aim.gun.lead = v end)
+
+		K.section("// ตั้งค่าปืน (เหมือนของมีด)", "// GUN SETTINGS (same as the knife)")
+		K.slider("คูลดาวน์ปืน (วินาที) ให้เท่าปืนจริง", "Gun cooldown (s) - match the real gun", 0.5, 6, GUN_CD_FALLBACK, function(v) return string.format("%.1f s", v) end, function(v) GUN_CD_FALLBACK = v end)
+		K.toggle("ใช้คูลดาวน์ที่อ่านจากปืนในเกม (ถ้าเกมมีให้)", "Use the cooldown read from the game's gun (if it has one)", true, function(v) useGameCd = v end)
+		K.slider("ชดเชยดีเลย์เพิ่ม (มิลลิวินาที)", "Extra latency compensation (ms)", 0, 300, Aim.gun.extra * 1000, function(v) return string.format("%.0f ms", v) end, function(v) Aim.gun.extra = v / 1000 end)
+		K.slider("เวลานำเป้าสูงสุด (วินาที)", "Max lead time (s)", 0.1, 0.8, Aim.gun.maxT, function(v) return string.format("%.2f s", v) end, function(v) Aim.gun.maxT = v end)
+		K.dropdown("จุดเล็ง (ลำตัวโดนง่ายกว่าหัวตอนเป้าขยับ)", "Aim point (torso is easier to hit on moving targets)", {"Torso", "Head"}, "Torso", function(n) Aim.gun.part = n end)
+		K.toggle("เลือกคนที่ไม่มีกำแพงบังก่อน", "Prefer targets with a clear line", false, function(v) Aim.gun.losFirst = v end)
 
 		-- sheriff mode (full set): when a gun is on the ground and we hold no weapon, grab it; once we have it, shoot the murderer
 		-- (uses the auto shoot delay / range / wall check above). Does nothing for the murderer (knife in hand).
@@ -9078,6 +9129,44 @@ mkFloatBtn(panicGui, -230, "Murderer", turnOffAll, "PANIC OFF")
 		end)
 	end
 
+	-- ===== per-skin sounds =====
+	-- A model that ships its own Sounds keeps them. A model with none gets a sound of its own: a custom ID typed in the
+	-- Skin tab wins, otherwise one of the engine-bundled sounds picked from the skin's ID (so every skin sounds
+	-- different), with a name hint for the known ones. The bundled rbxasset:// files are standard Roblox client content;
+	-- they were not played in a live game from here.
+	local SKIN_SND_POOL = {
+		knife = {
+			{"rbxasset://sounds/swordslash.wav", 0.8}, {"rbxasset://sounds/swordlunge.wav", 0.8}, {"rbxasset://sounds/unsheath.wav", 0.7},
+			{"rbxasset://sounds/snap.mp3", 0.6}, {"rbxasset://sounds/glassbreak.wav", 0.45},
+		},
+		gun = {
+			{"rbxasset://sounds/impact_explosion_03.mp3", 0.6}, {"rbxasset://sounds/Rocket shot.wav", 0.5}, {"rbxasset://sounds/electronicpingshort.wav", 0.8},
+			{"rbxasset://sounds/bass.wav", 0.7}, {"rbxasset://sounds/button.wav", 0.7},
+		},
+	}
+	local SKIN_SND_KEYS = {
+		knife = {fang = 2, saw = 1, ghost = 3, shadow = 3, blood = 4, heat = 2, seer = 3, prince = 2, deathshard = 5},
+		gun = {laser = 3, phaser = 3, shark = 4, luger = 1, revolver = 1},
+	}
+	local function skinSoundCustom()
+		local t = readSettings().skinSounds
+		return type(t) == "table" and t or {}
+	end
+	local function skinSoundFor(kind, id, name)
+		local custom = skinSoundCustom()[kind .. ":" .. id]
+		if custom and tostring(custom) ~= "" then return "rbxassetid://" .. tostring(custom), 0.8, 1, true end
+		local pool = SKIN_SND_POOL[kind]
+		local h = 0
+		for i = 1, #id do h = (h * 31 + id:byte(i)) % 9973 end
+		local idx = h % #pool + 1
+		local low = string.lower(name or "")
+		for key, n in pairs(SKIN_SND_KEYS[kind]) do
+			if string.find(low, key, 1, true) then idx = n break end
+		end
+		local e = pool[idx]
+		return e[1], e[2], 0.85 + (h % 31) / 100, false -- pitch 0.85-1.15 from the ID: two skins sharing a file still differ
+	end
+
 	local function newWeaponSkin(cfg)
 		local S = {on = false, gen = 0, id = cfg.id, model = nil, base = 1, scale = 1, rx = 0, ry = 0, rz = 0, hidden = {}, hiddenFx = {}, lastRef = nil, lastCont = nil, conn = nil, loadId = nil,
 			tint = "Original", baseColor = {}, lastRel = CFrame.new(), thrownConn = nil,
@@ -9182,6 +9271,20 @@ mkFloatBtn(panicGui, -230, "Murderer", turnOffAll, "PANIC OFF")
 					pcall(function() d:Stop() end)
 					S.sounds[#S.sounds + 1] = d
 					if not d.Looped then S.hasOwnSound = true end
+				end
+			end
+			do -- sound of its own: a custom ID replaces the model's sounds; a model with none gets the per-skin profile
+				local sid, vol, pitch, isCustom = skinSoundFor(cfg.kind, wantId, S.skinName)
+				if isCustom then
+					for _, sd in ipairs(S.sounds) do pcall(function() sd:Destroy() end) end
+					S.sounds, S.hasOwnSound = {}, false
+				end
+				if #S.sounds == 0 then
+					local sn = Instance.new("Sound")
+					sn.Name = (cfg.kind == "gun") and "Shoot" or "Throw"
+					sn.SoundId, sn.Volume, sn.PlaybackSpeed, sn.RollOffMaxDistance = sid, vol, pitch, 250
+					sn.Parent = main
+					S.sounds[1], S.hasOwnSound = sn, true
 				end
 			end
 			if token ~= S.gen then model:Destroy() return nil end -- superseded while building
@@ -9549,7 +9652,16 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 			return c, S.lastRel
 		end
 		-- picks a catalog entry: loads it, turns the skin on and syncs the rows (row toggle, id box, tint dropdown)
+		-- rebuilds the model so a changed sound ID takes effect now
+		function S.resound(row)
+			local was = S.on
+			S.setOn(false)
+			if S.model then S.model:Destroy() S.model = nil end
+			S.loadId = nil
+			if was then S.setOn(true, row) end
+		end
 		function S.select(entry, row, box, dd)
+			S.skinName, S.skinNameFor = entry[1], entry[2]
 			if entry[3] then
 				S.setTint("Chroma")
 				if dd then dd:Set("Chroma") end
@@ -9628,6 +9740,7 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 		function S.setId(newId)
 			newId = tostring(newId or ""):gsub("%D", "")
 			if newId == "" or newId == S.id then return end
+			if S.skinNameFor ~= newId then S.skinName = nil end
 			S.id = newId
 			local was = S.on
 			S.setOn(false)
@@ -10484,12 +10597,98 @@ local FX_CLASSES = {"ParticleEmitter", "Fire", "Smoke", "Sparkles", "Trail", "Be
 			local dd = K.dropdown("สีโมเดล (ใช้กับเมชเปล่า / Chroma = สีรุ้งวนเอง)", "Model colour (for bare meshes / Chroma = cycling hue)", TINT_OPTIONS, "Original", function(name) S.setTint(name) end)
 			K.status("เห็นแค่ในเครื่องเรา คนอื่นยังเห็นอาวุธเดิม ท่าถือจัดให้เองตามอาวุธจริง (ไม่มีปรับขนาด/องศา) ใช้ได้ทั้งตอนถือและตอนติดเอว/หลัง ต้องใช้ executor ที่มี game:GetObjects",
 				"Visible only on your screen; other players still see the normal weapon. The hold pose is fitted to the real weapon automatically (no size / angle controls). Works held and on the waist / back. Needs an executor with game:GetObjects", 60)
+			local skey = string.lower(kind)
+			K.input("ไอดีเสียงของสกินนี้ (ว่าง = ใช้เสียงประจำสกิน)", "Sound ID for this skin (empty = the skin's own sound)", "", "123456789", function(t)
+				local id = (tostring(t or ""):gsub("%D", ""))
+				local all = skinSoundCustom()
+				all[skey .. ":" .. S.id] = (id ~= "") and id or nil
+				saveSetting("skinSounds", all)
+				S.resound(row)
+				toast(id ~= "" and "ตั้งเสียงสกินนี้แล้ว" or "ใช้เสียงประจำสกินแล้ว", id ~= "" and "Skin sound set" or "Using the skin's own sound")
+			end)
+			K.buttons({
+				{"ลองฟังเสียงสกินนี้", "Preview this skin's sound", function()
+					if not (S.on and S.model) then toast("เปิดสกินก่อน", "Turn the skin on first") return end
+					pcall(S.playSound, skey == "gun" and "shoot" or "throw")
+				end},
+			})
 			return {row = row, box = box, dd = dd}
 		end
 
 		-- collapsed category (click the header to open): one button per skin, two per row; a click wears it right away
 local vizToggles, vizRenders = {}, {}
 		local function setVizAll(v) for _, t in ipairs(vizToggles) do pcall(t.set, v) end end
+		-- skins that cannot be loaded are removed from the lists (saved, so they stay gone); your own IDs are added back the same way
+		local DEAD = {}
+		do
+			local sv = readSettings()
+			if type(sv.deadSkins) == "table" then
+				for k, v in pairs(sv.deadSkins) do
+					if v == true then DEAD[tostring(k)] = true elseif type(v) == "string" then DEAD[v] = true end
+				end
+			end
+			if type(sv.extraSkins) == "table" then
+				for kindName, lst in pairs({Knife = KNIFE_CATALOG, Gun = GUN_CATALOG}) do
+					local t = sv.extraSkins[kindName]
+					if type(t) == "table" then
+						for _, e in ipairs(t) do
+							if type(e) == "table" and type(e[1]) == "string" and type(e[2]) == "string" then lst[#lst + 1] = {e[1], e[2]} end
+						end
+					end
+				end
+			end
+		end
+		local function rerenderAll() for _, r in ipairs(vizRenders) do pcall(r) end end
+		local function skinAlive(id)
+			local ok, res = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
+			if ok and type(res) == "table" and res[1] then
+				local o = res[1]
+				local good = o:IsA("BasePart") or o:FindFirstChildWhichIsA("BasePart", true) ~= nil
+				pcall(function() o:Destroy() end)
+				if good then return true end
+			end
+			local okM, mp = pcall(function() return game:GetService("AssetService"):CreateMeshPartAsync("rbxassetid://" .. id) end)
+			if okM and typeof(mp) == "Instance" then
+				pcall(function() mp:Destroy() end)
+				return true
+			end
+			return false
+		end
+		local scanning = false
+		local function scanSkins()
+			if scanning then return end
+			scanning = true
+			task.spawn(function()
+				local ids, seenId = {}, {}
+				for _, l in ipairs({KNIFE_CATALOG, GUN_CATALOG}) do
+					for _, e in ipairs(l) do
+						if not DEAD[e[2]] and not seenId[e[2]] then seenId[e[2]] = true ids[#ids + 1] = e[2] end
+					end
+				end
+				local newDead, checked, failStreak = {}, 0, 0
+				for _, id in ipairs(ids) do
+					if not gui.Parent then scanning = false return end
+					local alive = skinAlive(id)
+					checked += 1
+					if alive then failStreak = 0 else failStreak += 1 newDead[#newDead + 1] = id end
+					if checked == 4 and failStreak == 4 then -- the first four all failed: this executor probably cannot load models, so nothing is removed
+						scanning = false
+						toast("ตรวจสกินไม่ได้ (executor โหลดโมเดลไม่ได้) ยังไม่ลบอะไร", "Cannot scan here (executor cannot load models); nothing removed")
+						return
+					end
+					task.wait(0.15)
+				end
+				for _, id in ipairs(newDead) do DEAD[id] = true end
+				local arr = {}
+				for id in pairs(DEAD) do arr[#arr + 1] = id end
+				saveSetting("deadSkins", arr)
+				saveSetting("skinScanV", 2)
+				scanning = false
+				rerenderAll()
+				toast(string.format("ตรวจเสร็จ เอาสกินที่ใช้ไม่ได้ออก %d อัน", #newDead), string.format("Scan done: removed %d skins that do not load", #newDead))
+			end)
+		end
+		if readSettings().skinScanV ~= 2 then task.delay(12, scanSkins) end -- once, in the background
 		-- one catalog per weapon type: our model skins first, then the game's special skins of the same type (loaded on demand)
 		local function addCatalog(K, S, ctl, th, en, list, kind)
 			K.section("// " .. th, "// " .. en, false)
@@ -10499,6 +10698,32 @@ local vizToggles, vizRenders = {}, {}
 			K.input("ค้นหาสกิน (ชื่อ/ความหายาก)", "Search skins (name / rarity)", "", "เช่น Chroma, Godly", function(t)
 				search = string.lower(tostring(t))
 				for _, r in ipairs(vizRenders) do pcall(r) end
+			end)
+			K.buttons({
+				{"ตรวจสกินที่ใช้ไม่ได้แล้วเอาออก", "Scan and remove skins that do not load", function()
+					if scanning then toast("กำลังตรวจอยู่", "Already scanning") return end
+					toast("เริ่มตรวจสกินทั้งหมด (ใช้เวลาสักพัก)", "Scanning all skins (takes a moment)")
+					scanSkins()
+				end},
+			})
+			K.input("เพิ่มสกินของเรา: พิมพ์ไอดีโมเดล", "Add your own skin: model ID", "", "123456789", function(t)
+				local id = (tostring(t or ""):gsub("%D", ""))
+				if id == "" then return end
+				for _, e in ipairs(list) do
+					if e[2] == id then DEAD[id] = nil toast("มีสกินนี้อยู่แล้ว", "Already in the list") rerenderAll() return end
+				end
+				list[#list + 1] = {id, id}
+				DEAD[id] = nil
+				local sv = readSettings()
+				local ex = type(sv.extraSkins) == "table" and sv.extraSkins or {}
+				ex[kind] = type(ex[kind]) == "table" and ex[kind] or {}
+				ex[kind][#ex[kind] + 1] = {id, id}
+				saveSetting("extraSkins", ex)
+				local arr = {}
+				for d in pairs(DEAD) do arr[#arr + 1] = d end
+				saveSetting("deadSkins", arr)
+				rerenderAll()
+				toast("เพิ่มสกินแล้ว", "Skin added")
 			end)
 			K.buttons({
 				{"ถอดสกินโมเดลของช่องนี้", "Take off the model skin on this slot", function()
@@ -10528,7 +10753,7 @@ local vizToggles, vizRenders = {}, {}
 				end
 				local n = 0
 				for j, e in ipairs(list) do
-					if search == "" or string.find(string.lower(e[1]), search, 1, true) then
+					if not DEAD[e[2]] and (search == "" or string.find(string.lower(e[1]), search, 1, true)) then
 						n += 1
 						card(n, "rbxthumb://type=Asset&id=" .. e[2] .. "&w=150&h=150", j .. ". " .. e[1], nil, function()
 							if Shared.Viz then Shared.Viz.setSlot(kind, true) end -- the game's special skin on this slot steps aside
