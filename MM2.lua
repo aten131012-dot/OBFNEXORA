@@ -5910,6 +5910,8 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		local fastToggle = nil
 		local function stopFast()
 			fastTok = fastTok + 1
+			if not floatFarmOn then holdOff() end -- คืนการชน/การควบคุมทันที ไม่รอลูปจบ
+			pcall(Shared.restoreControls)
 		end
 		local function startFast()
 			local _, hum0, root0 = myParts()
@@ -5990,6 +5992,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 						local tw = os.clock()
 						repeat -- ค้างที่เหรียญตลอดเวลาหน่วง แตะซ้ำทุก 0.12 วิจนกว่าเหรียญจะหาย
 							task.wait(math.min(0.12, warpDelay))
+							if fastTok ~= my then break end
 							if fti and Shared.coinLive(best) then
 								pcall(fti, root, best, 0)
 								pcall(fti, root, best, 1)
@@ -6003,7 +6006,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				-- กลับที่เดิม (ถ้ายังมีชีวิต) แล้วคืนสถานะ
 
 				local _, hum, root = myParts()
-				if root and hum and hum.Health > 0 and Shared.inRound(true) then -- กลับจุดเดิมเฉพาะตอนยังอยู่ในรอบ
+				if root and hum and hum.Health > 0 and why ~= "stop" and Shared.inRound(true) then -- กลับจุดเดิมเฉพาะตอนยังอยู่ในรอบ (ไม่กลับถ้าผู้เล่นกดปิดเอง)
 					root.AssemblyLinearVelocity = Vector3.zero
 					root.CFrame = home
 				end
@@ -6306,7 +6309,11 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			end
 		end)
 
-		local function stopWarp() warpTok = warpTok + 1 end
+		local function stopWarp()
+			warpTok = warpTok + 1
+			if not flyOn then holdOff() end -- คืนการชน/การควบคุมทันที ไม่รอลูปจบ
+			pcall(Shared.restoreControls)
+		end
 		local function startWarp()
 			if warpBusy then return end
 			local _, hum0, root0 = myParts()
@@ -6361,6 +6368,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 						if not best then why = "empty" break end
 						seen[best] = true
 						if safeMode then task.wait(0.05 + math.random() * 0.2) end
+						if warpTok ~= my then why = "stop" break end
 						if safeMode then -- hops of at most 35 studs with a short pause, not one jump across the map
 							for _ = 1, 14 do
 								local _, h3, r3 = myParts()
@@ -6384,6 +6392,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 						local tw = os.clock()
 						repeat -- ค้างที่เหรียญตลอดเวลาหน่วง แตะซ้ำทุก 0.12 วิจนกว่าเหรียญจะหาย
 							task.wait(math.min(0.12, d2))
+							if warpTok ~= my then break end
 							if fti and Shared.coinLive(best) then
 								pcall(fti, root, best, 0)
 								pcall(fti, root, best, 1)
@@ -6400,7 +6409,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				end)
 
 				local _, hum, root = myParts()
-				if root and hum and hum.Health > 0 and Shared.inRound(true) then -- กลับจุดเดิมเฉพาะตอนยังอยู่ในรอบ ไม่งั้นจะลากตัวจากล็อบบี้กลับเข้าแมพ
+				if root and hum and hum.Health > 0 and why ~= "stop" and Shared.inRound(true) then -- กลับจุดเดิมเฉพาะตอนยังอยู่ในรอบ ไม่กลับถ้าผู้เล่นกดปิดเอง
 					root.AssemblyLinearVelocity = Vector3.zero
 					root.CFrame = home
 				end
