@@ -525,7 +525,7 @@ SRC[1] = [==========[
 	     The logo button at the top right of the screen shows / hides the window.
 
 	Add your own features in the section marked  ADD YOUR TABS HERE  (inside buildMain).
-	The Murder Mystery 2 tabs (ESP, Fling, Warp, Murderer, Sheriff, Farm, Xmas Farm, Music, Decor, Player, Effects,
+	The Murder Mystery 2 tabs (ESP, Fling, Warp, Murderer, Sheriff, Farm, Event, Music, Decor, Player, Effects,
 	Animation) come from buildGames; Slider also accepts Format = function(v) and Live = true.
 	API:  tab = Hub:AddTab(name, optionalIconAssetId)
 	      sec = tab:Section(title, startOpen)
@@ -559,7 +559,7 @@ local CONFIG = {
 		["FPS"] = "gauge", ["Ping"] = "wifi", ["Time"] = "timer", ["Boost"] = "zap", ["Copy"] = "copy", ["Reset"] = "rotate-ccw",
 		["Copy ID"] = "id-card", ["Copy Name"] = "at-sign", ["Rejoin"] = "refresh-cw", ["Hop"] = "shuffle", ["Respawn"] = "user-x",
 		["ESP"] = "eye", ["Fling"] = "tornado", ["Warp"] = "map-pin", ["Murderer"] = "skull", ["Sheriff"] = "crosshair", ["Skin"] = "swords", ["Farm"] = "coins",
-		["Xmas Farm"] = "gift", ["Decor"] = "shirt", ["Player"] = "person-standing", ["Effects"] = "sparkles", ["Animation"] = "drama",
+		["Event"] = "gift", ["Decor"] = "shirt", ["Player"] = "person-standing", ["Effects"] = "sparkles", ["Animation"] = "drama",
 	},
 	DefaultIcon = "layout-grid",           -- used by tabs that have no icon of their own
 
@@ -2445,7 +2445,7 @@ local function buildGames(Hub)
 	-- the English name is the tab title (and its icon key in CONFIG.Icons); the Thai name is registered as its translation
 	local TABS = {
 		esp = {"ESP", "ESP"}, fling = {"Fling", "ฟลิ้ง"}, warp = {"Warp", "วาร์ป"}, murder = {"Murderer", "ฆาตกร"},
-		sheriff = {"Sheriff", "นายอำเภอ"}, skin = {"Skin", "สกิน"}, farm = {"Farm", "ฟาร์ม"}, xmas = {"Xmas Farm", "ฟาร์มคริสต์มาส"}, music = {"Music", "เพลง"},
+		sheriff = {"Sheriff", "นายอำเภอ"}, skin = {"Skin", "สกิน"}, farm = {"Farm", "ฟาร์ม"}, xmas = {"Event", "อีเวนท์"}, music = {"Music", "เพลง"},
 		decor = {"Decor", "ของตกแต่ง"}, player = {"Player", "ผู้เล่น"}, fx = {"Effects", "เอฟเฟค"}, anim = {"Animation", "อนิเมชั่น"},
 	}
 	for _, t in pairs(TABS) do TRANSLATIONS.th[t[1]] = t[2] end
@@ -2525,7 +2525,7 @@ local function buildGames(Hub)
 			end
 			usedToggle[name] = true
 			local api = cur():Toggle({Name = name, Default = init == true, Callback = cb})
-			return {set = function(v) api:Set(v) end, api = api}
+			return {set = function(v) api:Set(v) end, apply = function(v) api:Apply(v) end, api = api}
 		end
 
 		-- fmt(v) formats the shown value, cb(v) runs while dragging (like the original)
@@ -5735,7 +5735,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 	end
 
 	-- ===================== ฟาร์มคริสต์มาส =====================
-	-- Coins come from the dump of the game: CoinContainer > Coin_Server (Part) with the attribute CoinID = "SnowToken".
+	-- Event coins: CoinContainer > Coin_Server (Part) whose attribute CoinID is not "Coin" (SnowToken / Egg / BeachBall / Candy in the dump).
 	-- The bag-full check reads the game's own bag HUD (PlayerGui ... CoinBags > Container > SnowToken > Full / FullBagIcon);
 	-- how the game shows that icon was NOT confirmed in a live round, so the coin-count slider is a second way to stop.
 	local function buildXmas()
@@ -5751,16 +5751,21 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		local floatHeld = false
 		local tokens = 0		  -- coins taken by the warp farm this session
 		local startedAt = nil
-		local flyToggle, afkToggle
+		local flyToggle, afkToggle, warpToggle
 
+		-- Event coin = Coin_Server whose CoinID is not the base "Coin" (dump bags: Coin, SnowToken, Egg, BeachBall, Candy)
 		local function isXmasCoin(c)
 			if not (c:IsA("BasePart") and c.Name == CFG.COIN) then return false end
 			local id = c:GetAttribute("CoinID")
 			if type(id) ~= "string" then return false end
-			id = string.lower(id)
-			return string.find(id, "snow", 1, true) ~= nil or string.find(id, "xmas", 1, true) ~= nil or string.find(id, "christ", 1, true) ~= nil
+			return string.lower(id) ~= "coin"
 		end
+		-- cached 0.5 s: the status row, the farm loop and the AFK card all read this, so one scan serves all of them
+		local listCache, listAt = {}, -100
 		local function xmasList()
+			local t = os.clock()
+			if t - listAt < 0.5 then return listCache end
+			listAt = t
 			local out = {}
 			local cc = findCoinContainer()
 			if cc then
@@ -5768,11 +5773,13 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					if isXmasCoin(c) then out[#out + 1] = c end
 				end
 			end
+			listCache = out
 			return out
 		end
 
-		-- the game's own bag HUD: the SnowToken bag and its "full" marks (visible all the way up = full)
-		local bagCache
+		-- the game's bag HUD: PlayerGui ... CoinBags > Container > <CoinID> (Full / FullBagIcon). Looked up once and cached,
+		-- a miss is remembered for 3 s (the old code walked the whole PlayerGui on every call = the lag)
+		local bagCache, bagMissAt = nil, -100
 		local function shown(o)
 			local a = o
 			while a and not a:IsA("ScreenGui") do
@@ -5784,22 +5791,38 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		local function bagFrame()
 			local pg = LocalPlayer:FindFirstChild("PlayerGui")
 			if not pg then return nil end
-			if bagCache and bagCache.Parent and bagCache:IsDescendantOf(pg) then return bagCache end
-			for _, d in ipairs(pg:GetDescendants()) do
-				if d.Name == "SnowToken" and d:IsA("Frame") and (d:FindFirstChild("Full") or d:FindFirstChild("FullBagIcon")) then
-					bagCache = d
-					return d
+			local first = listCache[1]
+			local wantId = first and first.Parent and first:GetAttribute("CoinID")
+			if bagCache and bagCache.Parent and bagCache:IsDescendantOf(pg) and (not wantId or bagCache.Name == wantId) then return bagCache end
+			bagCache = nil
+			if os.clock() - bagMissAt < 3 then return nil end
+			local bags = pg:FindFirstChild("CoinBags", true)
+			local cont = bags and bags:FindFirstChild("Container")
+			if cont then
+				local pick = wantId and cont:FindFirstChild(wantId)
+				if not (pick and pick:IsA("Frame")) then
+					pick = nil
+					for _, f in ipairs(cont:GetChildren()) do
+						if f:IsA("Frame") and f.Name ~= "Coin" and (f:FindFirstChild("Full") or f:FindFirstChild("FullBagIcon")) then pick = f break end
+					end
 				end
+				if pick then bagCache = pick return pick end
 			end
+			bagMissAt = os.clock()
 			return nil
 		end
+		local fullAt, fullVal = -100, false
 		local function bagFull()
+			local t = os.clock()
+			if t - fullAt < 0.3 then return fullVal end
+			fullAt = t
+			fullVal = false
 			local f = bagFrame()
 			if not f then return false end
 			local icon, lbl = f:FindFirstChild("FullBagIcon"), f:FindFirstChild("Full")
-			if icon and icon:IsA("GuiObject") and shown(icon) then return true end
-			if lbl and lbl:IsA("TextLabel") and lbl.Text ~= "" and shown(lbl) then return true end
-			return false
+			if icon and icon:IsA("GuiObject") and shown(icon) then fullVal = true
+			elseif lbl and lbl:IsA("TextLabel") and lbl.Text ~= "" and shown(lbl) then fullVal = true end
+			return fullVal
 		end
 
 		local col = makeCollector(xmasList, function() return speed end, 1.0)
@@ -5846,7 +5869,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			setGuard(th, en)
 		end
 		Guard.setOn(true)
-		K.toggle("ป้องกันโดนเตะ (ฟาร์มคริสต์มาส)", "Kick protection (Xmas farm)", true, function(v)
+		K.toggle("ป้องกันโดนเตะ (ฟาร์มอีเวนท์)", "Kick protection (Event farm)", true, function(v)
 			Guard.setOn(v)
 			refreshGuard()
 		end)
@@ -5855,13 +5878,13 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		K.status("โหมดนี้แค่ทำให้การเก็บดูไม่สม่ำเสมอเหมือนคนเล่น ไม่ได้ทำให้มองไม่เห็นหรือรับประกันว่าไม่ถูกตรวจจับ", "This only makes the collecting less regular, like a player. It does not hide you and nothing here guarantees you are not detected", 48)
 
 		-- ---------- ฟาร์ม ----------
-		K.section("// ฟาร์มเหรียญคริสต์มาส (SnowToken)", "// CHRISTMAS COIN FARM (SnowToken)")
-		flyToggle = K.toggle("บินเก็บเหรียญคริสต์มาสอัตโนมัติ (ทะลุทุกอย่าง)", "Auto fly & collect Christmas coins (noclip)", false, function(v)
+		K.section("// ฟาร์มเหรียญอีเวนท์", "// EVENT COIN FARM")
+		flyToggle = K.toggle("บินเก็บเหรียญอีเวนท์อัตโนมัติ (ทะลุทุกอย่าง)", "Auto fly & collect event coins (noclip)", false, function(v)
 			flyOn = v
 			flyTok = flyTok + 1
 			Guard.farm = v or warpBusy
 			if v then
-				if warpBusy then warpTok = warpTok + 1 end
+				if warpBusy then warpTok = warpTok + 1 if warpToggle then warpToggle.set(false) end end
 				startedAt = startedAt or os.clock()
 				Guard.setOn(true)
 				refreshGuard()
@@ -5872,8 +5895,8 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					while flyOn and flyTok == my and gui.Parent do
 						task.wait(0.4)
 						if bagFull() or (capN > 0 and col.count >= capN) then
-							if flyToggle then flyToggle.set(false) end
-							toast("เก็บเหรียญคริสต์มาสครบแล้ว", "Christmas coins done")
+							if flyToggle then flyToggle.apply(false) end
+							toast("เก็บเหรียญอีเวนท์ครบแล้ว", "Event coins done")
 							if flingOnFull then fireFling() end
 							break
 						end
@@ -5900,13 +5923,15 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			local _, hum0, root0 = myParts()
 			if not (hum0 and root0) or hum0.Health <= 0 then
 				toast("ตัวละครยังไม่พร้อม", "Character not ready")
+				if warpToggle then warpToggle.set(false) end
 				return
 			end
 			if #xmasList() == 0 then
-				toast("ไม่พบเหรียญคริสต์มาสในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No Christmas coins in the map (wait for a round, or the event is not active)")
+				toast("ไม่พบเหรียญอีเวนท์ในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No event coins in the map (wait for a round, or the event is not active)")
+				if warpToggle then warpToggle.set(false) end
 				return
 			end
-			if flyOn and flyToggle then flyToggle.set(false) end
+			if flyOn and flyToggle then flyToggle.apply(false) end
 			warpBusy = true
 			Guard.farm = true
 			Guard.setOn(true)
@@ -5974,16 +5999,18 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				}
 				local m = msg[why] or msg.full
 				toast(string.format(m[1], goneN), string.format(m[2], goneN))
+				if warpToggle then warpToggle.set(false) end -- switch back off by itself, same as the Farm tab
 				if why == "full" and flingOnFull then fireFling() end
 			end)
 		end
-		K.buttons({
-			{"เริ่ม: วาร์ปเก็บเลย", "START: warp & collect now", startWarp},
-			{"หยุด", "Stop", function()
+		warpToggle = K.toggle("วาร์ปเก็บเหรียญอีเวนท์ (เก็บจนเต็มแล้วปิดเอง)", "Warp & collect event coins (turns off when full)", false, function(v)
+			if v then
+				if warpBusy then return end
+				startWarp()
+			else
 				stopWarp()
-				if flyOn and flyToggle then flyToggle.set(false) end
-			end},
-		})
+			end
+		end)
 		K.slider("หยุดเมื่อเก็บครบกี่เหรียญ (0 = ดูจากกระเป๋าเต็มของเกม)", "Stop after N coins (0 = use the game's bag-full)", 0, 60, capN, function(v) local n = math.floor(v + 0.5) return n == 0 and "auto" or tostring(n) end, function(v) capN = math.floor(v + 0.5) end)
 		K.slider("หน่วงระหว่างเหรียญตอนวาร์ป (วินาที)", "Delay between coins when warping (s)", 0.2, 1.2, warpDelay, function(v) return string.format("%.2f s", v) end, function(v) warpDelay = v end)
 		K.toggle("เก็บเต็มแล้ว: ฟลิ้งฆาตกรออกแมพทันที", "When full: fling the murderer out of the map at once", false, function(v) flingOnFull = v end)
@@ -5994,10 +6021,10 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				startedAt = nil
 			end},
 		})
-		K.status("เหรียญอ่านจากโฟลเดอร์เหรียญ (Coin_Server ที่มี CoinID = SnowToken) ตามดัมพ์ของเกม ต้องมีรอบเล่นที่แมพโหลดแล้ว สถานะกระเป๋าเต็มอ่านจากหน้าจอกระเป๋าของเกม ยังไม่ได้ยืนยันกับเกมจริง ถ้าไม่ทำงานให้ตั้งจำนวนเหรียญเอง", "Coins come from the coin folder (Coin_Server with CoinID = SnowToken) as in the game dump; a round with a loaded map is needed. Bag-full is read from the game's bag HUD and is not confirmed in a live round; if it never triggers, set the coin count yourself", 76)
+		K.status("เหรียญอีเวนท์อ่านจากโฟลเดอร์เหรียญ (Coin_Server ที่ CoinID ไม่ใช่ Coin เช่น SnowToken / Egg / BeachBall / Candy) ต้องมีรอบเล่นที่แมพโหลดแล้ว สถานะกระเป๋าเต็มอ่านจากหน้าจอกระเป๋าของเกม ยังไม่ได้ยืนยันในรอบจริง ถ้าไม่หยุดเองให้ตั้งจำนวนเหรียญ", "Event coins are read from the coin folder (Coin_Server whose CoinID is not Coin, e.g. SnowToken / Egg / BeachBall / Candy); a round with a loaded map is needed. Bag-full is read from the game's bag HUD and is not confirmed in a live round; if it never triggers, set the coin count", 76)
 
 		-- ---------- หน้า AFK ธีมคริสต์มาส ----------
-		K.section("// หน้า AFK ธีมคริสต์มาส (เปิดหลังเปิดฟาร์ม)", "// CHRISTMAS AFK SCREEN (turn on after the farm)")
+		K.section("// หน้า AFK อีเวนท์ (เปิดหลังเปิดฟาร์ม)", "// EVENT AFK SCREEN (turn on after the farm)")
 		local hide3d = true
 		local afkGui, afkConn
 		local function render3d(on) pcall(function() RunService:Set3dRenderingEnabled(on) end) end
@@ -6008,7 +6035,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		end
 		local function openAfk()
 			if afkGui then return end
-			local g = new("ScreenGui", {Name = "NEXORA_XmasAFK", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 1000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, nil)
+			local g = new("ScreenGui", {Name = "NEXORA_EventAFK", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 1000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, nil)
 			local okH = pcall(function() g.Parent = gethui() end)
 			if not okH or not g.Parent then g.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 			afkGui = g
@@ -6016,14 +6043,14 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			new("UIGradient", {Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(10, 38, 24), Color3.fromRGB(78, 14, 20))}, bg)
 			local rng = Random.new()
 			local flakes = {}
-			for i = 1, 36 do
+			for i = 1, 20 do
 				local l = new("TextLabel", {BackgroundTransparency = 1, Text = "❄", Font = Enum.Font.GothamBold, TextSize = rng:NextInteger(12, 30), TextColor3 = Color3.fromRGB(235, 245, 255), TextTransparency = rng:NextNumber(0.1, 0.55), Size = UDim2.fromOffset(30, 30), ZIndex = 2}, bg)
 				flakes[i] = {l = l, x = rng:NextNumber(), y = rng:NextNumber(), sp = rng:NextNumber(0.05, 0.18), ph = rng:NextNumber(0, 6.28)}
 			end
 			local card = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(330, 230), BackgroundColor3 = Color3.fromRGB(12, 12, 14), BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 5}, bg)
 			corner(card, 18)
 			stroke(card, Color3.fromRGB(230, 70, 70), 0.2, 2)
-			new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 12), Size = UDim2.new(1, 0, 0, 26), Font = Enum.Font.GothamBold, TextSize = 18, TextColor3 = Color3.fromRGB(255, 215, 120), Text = "❄  NEXORA CHRISTMAS AFK  ❄", ZIndex = 6}, card)
+			new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 12), Size = UDim2.new(1, 0, 0, 26), Font = Enum.Font.GothamBold, TextSize = 18, TextColor3 = Color3.fromRGB(255, 215, 120), Text = "★  NEXORA EVENT AFK  ★", ZIndex = 6}, card)
 			local l1 = new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.GothamBold, TextSize = 15, TextColor3 = Color3.fromRGB(245, 245, 245), Text = "", ZIndex = 6}, card)
 			local l2 = new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 82), Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.Gotham, TextSize = 14, TextColor3 = Color3.fromRGB(190, 235, 200), Text = "", ZIndex = 6}, card)
 			local l3 = new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 110), Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.Gotham, TextSize = 14, TextColor3 = Color3.fromRGB(190, 215, 255), Text = "", ZIndex = 6}, card)
@@ -6031,27 +6058,35 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			local closeB = new("TextButton", {AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -14), Size = UDim2.fromOffset(190, 34), BackgroundColor3 = Color3.fromRGB(190, 40, 48), BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.fromRGB(255, 255, 255), Text = "ปิดหน้า AFK / Close", AutoButtonColor = true, ZIndex = 7}, card)
 			corner(closeB, 12)
 			closeB.MouseButton1Click:Connect(function()
-				if afkToggle then afkToggle.set(false) else closeAfk() end
+				closeAfk()
+				if afkToggle then afkToggle.set(false) end -- Set only moves the switch, so close first
 			end)
 			if hide3d then render3d(false) end
 			local acc, t0 = 0, os.clock()
+			local anim = 0
 			afkConn = RunService.Heartbeat:Connect(function(dt)
-				for _, f in ipairs(flakes) do
-					f.y = f.y + f.sp * dt
-					if f.y > 1.05 then f.y = -0.05 f.x = rng:NextNumber() end
-					f.l.Position = UDim2.fromScale(f.x + math.sin(os.clock() + f.ph) * 0.01, f.y)
+				anim = anim + dt
+				if anim >= 1 / 20 then -- 20 updates/s is plenty for falling flakes (was every frame)
+					local step = anim
+					anim = 0
+					local now = os.clock()
+					for _, f in ipairs(flakes) do
+						f.y = f.y + f.sp * step
+						if f.y > 1.05 then f.y = -0.05 f.x = rng:NextNumber() end
+						f.l.Position = UDim2.fromScale(f.x + math.sin(now + f.ph) * 0.01, f.y)
+					end
 				end
 				acc = acc + dt
 				if acc < 0.5 then return end
 				acc = 0
 				local up = os.clock() - (startedAt or t0)
-				l1.Text = string.format("เก็บเหรียญคริสต์มาสแล้ว: %d", total())
+				l1.Text = string.format("เก็บเหรียญอีเวนท์แล้ว: %d", total())
 				l2.Text = string.format("เวลาฟาร์ม: %02d:%02d", math.floor(up / 60), math.floor(up % 60))
 				l3.Text = "สถานะ: " .. (warpBusy and "วาร์ปเก็บอยู่" or (flyOn and "บินเก็บอยู่" or "ยังไม่ได้เปิดฟาร์ม")) .. " • กระเป๋า " .. (bagFull() and "เต็ม" or "ยังไม่เต็ม")
 				l4.Text = flingOnFull and "เก็บเต็ม = ฟลิ้งฆาตกรออกแมพ: เปิด" or "เก็บเต็ม = ฟลิ้งฆาตกร: ปิด"
 			end)
 		end
-		afkToggle = K.toggle("เปิดหน้า AFK ธีมคริสต์มาส", "Show the Christmas AFK screen", false, function(v)
+		afkToggle = K.toggle("เปิดหน้า AFK อีเวนท์", "Show the Event AFK screen", false, function(v)
 			if v then openAfk() else closeAfk() end
 		end)
 		K.toggle("ปิดการเรนเดอร์ 3D ตอน AFK (ลดการใช้เครื่อง)", "Turn off 3D rendering during AFK (saves CPU/GPU)", true, function(v)
