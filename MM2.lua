@@ -525,7 +525,7 @@ SRC[1] = [==========[
 	     The logo button at the top right of the screen shows / hides the window.
 
 	Add your own features in the section marked  ADD YOUR TABS HERE  (inside buildMain).
-	The Murder Mystery 2 tabs (ESP, Fling, Warp, Murderer, Sheriff, Farm, Event, Music, Decor, Player, Effects,
+	The Murder Mystery 2 tabs (ESP, Fling, Warp, Murderer, Sheriff, Farm, Xmas Farm, Music, Decor, Player, Effects,
 	Animation) come from buildGames; Slider also accepts Format = function(v) and Live = true.
 	API:  tab = Hub:AddTab(name, optionalIconAssetId)
 	      sec = tab:Section(title, startOpen)
@@ -559,7 +559,7 @@ local CONFIG = {
 		["FPS"] = "gauge", ["Ping"] = "wifi", ["Time"] = "timer", ["Boost"] = "zap", ["Copy"] = "copy", ["Reset"] = "rotate-ccw",
 		["Copy ID"] = "id-card", ["Copy Name"] = "at-sign", ["Rejoin"] = "refresh-cw", ["Hop"] = "shuffle", ["Respawn"] = "user-x",
 		["ESP"] = "eye", ["Fling"] = "tornado", ["Warp"] = "map-pin", ["Murderer"] = "skull", ["Sheriff"] = "crosshair", ["Skin"] = "swords", ["Farm"] = "coins",
-		["Event"] = "gift", ["Decor"] = "shirt", ["Player"] = "person-standing", ["Effects"] = "sparkles", ["Animation"] = "drama",
+		["Xmas Farm"] = "gift", ["Decor"] = "shirt", ["Player"] = "person-standing", ["Effects"] = "sparkles", ["Animation"] = "drama",
 	},
 	DefaultIcon = "layout-grid",           -- used by tabs that have no icon of their own
 
@@ -2445,7 +2445,7 @@ local function buildGames(Hub)
 	-- the English name is the tab title (and its icon key in CONFIG.Icons); the Thai name is registered as its translation
 	local TABS = {
 		esp = {"ESP", "ESP"}, fling = {"Fling", "ฟลิ้ง"}, warp = {"Warp", "วาร์ป"}, murder = {"Murderer", "ฆาตกร"},
-		sheriff = {"Sheriff", "นายอำเภอ"}, skin = {"Skin", "สกิน"}, farm = {"Farm", "ฟาร์ม"}, event = {"Event", "อีเวนท์"}, music = {"Music", "เพลง"},
+		sheriff = {"Sheriff", "นายอำเภอ"}, skin = {"Skin", "สกิน"}, farm = {"Farm", "ฟาร์ม"}, xmas = {"Xmas Farm", "ฟาร์มคริสต์มาส"}, music = {"Music", "เพลง"},
 		decor = {"Decor", "ของตกแต่ง"}, player = {"Player", "ผู้เล่น"}, fx = {"Effects", "เอฟเฟค"}, anim = {"Animation", "อนิเมชั่น"},
 	}
 	for _, t in pairs(TABS) do TRANSLATIONS.th[t[1]] = t[2] end
@@ -3617,6 +3617,16 @@ local function findTarget(target, rt)
 			end)
 		end
 
+		-- used by the Xmas farm: fling the murderer out of the map right after the bag is full (false = no murderer / we are the murderer)
+		Shared.flingMurder = function()
+			local mp = findRolePlayer("murder")
+			if mp and mp ~= LocalPlayer then
+				run({mp})
+				return true
+			end
+			return false
+		end
+
 		K.section("// ฟลิ้งผู้เล่น (หมุน 360° เหวี่ยงออกนอกแมพ)", "// FLING (360° spin, launch out of the map)")
 		K.buttons({
 			{"ฟลิ้งฆาตกร", "Fling murderer", function()
@@ -3733,6 +3743,7 @@ local function findTarget(target, rt)
 		onCleanup(function()
 			touchTok = touchTok + 1
 			token = token + 1
+			Shared.flingMurder = nil
 		end)
 	end
 
@@ -5723,69 +5734,339 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		end)
 	end
 
-	-- ===================== อีเวนท์ =====================
-	local function buildEvent()
-		local K = makeKit(Pages.event)
-		local speed = 60
-		local pattern = "Candy" -- ค่าเริ่มต้นเป็นแค่ชื่อที่เดา ใช้ปุ่มสแกนเพื่อดูชื่อจริงของไอเทมอีเวนท์ในแมพแล้วแก้ช่องกรอก
+	-- ===================== ฟาร์มคริสต์มาส =====================
+	-- Coins come from the dump of the game: CoinContainer > Coin_Server (Part) with the attribute CoinID = "SnowToken".
+	-- The bag-full check reads the game's own bag HUD (PlayerGui ... CoinBags > Container > SnowToken > Full / FullBagIcon);
+	-- how the game shows that icon was NOT confirmed in a live round, so the coin-count slider is a second way to stop.
+	local function buildXmas()
+		local K = makeKit(Pages.xmas)
+		local speed = 60		  -- fly speed (studs/s)
+		local capN = 0			-- 0 = rely on the game's "bag full"; >0 = stop after this many coins
+		local warpDelay = 0.45
+		local safeMode = true
+		local noclipOn = true
+		local flingOnFull = false
+		local flyOn, warpBusy = false, false
+		local flyTok, warpTok = 0, 0
+		local floatHeld = false
+		local tokens = 0		  -- coins taken by the warp farm this session
+		local startedAt = nil
+		local flyToggle, afkToggle
 
-		local function isOtherCharPart(o)
-			local m = o:FindFirstAncestorOfClass("Model")
-			return m ~= nil and Players:GetPlayerFromCharacter(m) ~= nil
+		local function isXmasCoin(c)
+			if not (c:IsA("BasePart") and c.Name == CFG.COIN) then return false end
+			local id = c:GetAttribute("CoinID")
+			if type(id) ~= "string" then return false end
+			id = string.lower(id)
+			return string.find(id, "snow", 1, true) ~= nil or string.find(id, "xmas", 1, true) ~= nil or string.find(id, "christ", 1, true) ~= nil
 		end
-
-		local col = makeCollector(function()
+		local function xmasList()
 			local out = {}
-			local pat = pattern:lower()
-			if pat == "" then return out end
-			for _, o in ipairs(workspace:GetDescendants()) do
-				if o:IsA("BasePart") and o.Name:lower():find(pat, 1, true) and not isOtherCharPart(o) then
-					out[#out + 1] = o
+			local cc = findCoinContainer()
+			if cc then
+				for _, c in ipairs(cc:GetDescendants()) do
+					if isXmasCoin(c) then out[#out + 1] = c end
 				end
 			end
 			return out
-		end, function() return speed end, 2.5)
+		end
+
+		-- the game's own bag HUD: the SnowToken bag and its "full" marks (visible all the way up = full)
+		local bagCache
+		local function shown(o)
+			local a = o
+			while a and not a:IsA("ScreenGui") do
+				if a:IsA("GuiObject") and not a.Visible then return false end
+				a = a.Parent
+			end
+			return true
+		end
+		local function bagFrame()
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			if not pg then return nil end
+			if bagCache and bagCache.Parent and bagCache:IsDescendantOf(pg) then return bagCache end
+			for _, d in ipairs(pg:GetDescendants()) do
+				if d.Name == "SnowToken" and d:IsA("Frame") and (d:FindFirstChild("Full") or d:FindFirstChild("FullBagIcon")) then
+					bagCache = d
+					return d
+				end
+			end
+			return nil
+		end
+		local function bagFull()
+			local f = bagFrame()
+			if not f then return false end
+			local icon, lbl = f:FindFirstChild("FullBagIcon"), f:FindFirstChild("Full")
+			if icon and icon:IsA("GuiObject") and shown(icon) then return true end
+			if lbl and lbl:IsA("TextLabel") and lbl.Text ~= "" and shown(lbl) then return true end
+			return false
+		end
+
+		local col = makeCollector(xmasList, function() return speed end, 1.0)
+		col.gate = function() return Shared.farmHold ~= nil and Shared.farmHold() end -- safe farm: murderer close, wait in place
+
+		local function holdOn()
+			if noclipOn and not floatHeld then
+				Float.acquire()
+				floatHeld = true
+			end
+		end
+		local function holdOff()
+			if floatHeld then
+				Float.release()
+				floatHeld = false
+			end
+		end
+		local function total() return tokens + col.count end
+
+		local function fireFling()
+			local ok = Shared.flingMurder and Shared.flingMurder()
+			if ok then
+				toast("เก็บเต็มแล้ว: ฟลิ้งฆาตกรออกแมพ", "Bag full: flinging the murderer out of the map")
+			else
+				toast("ไม่มีฆาตกรให้ฟลิ้ง (หรือเราเป็นฆาตกรเอง)", "No murderer to fling (or you are the murderer)")
+			end
+		end
 
 		local setInfo = K.status("-", "-")
 		onSample(function()
+			local mode = warpBusy and "วาร์ป" or (flyOn and "บิน" or "ว่าง")
+			local modeEn = warpBusy and "warp" or (flyOn and "fly" or "idle")
 			setInfo(
-				string.format("ไปถึงแล้ว %d  •  ไอเทมที่เห็นตอนนี้ %d", col.count, col.seen()),
-				string.format("Reached %d  •  Items visible now %d", col.count, col.seen())
+				string.format("โหมด: %s  •  เก็บแล้ว %d  •  เหรียญที่เห็น %d  •  กระเป๋า: %s", mode, total(), #xmasList(), bagFull() and "เต็ม" or "ยังไม่เต็ม"),
+				string.format("Mode: %s  •  Collected %d  •  Coins visible %d  •  Bag: %s", modeEn, total(), #xmasList(), bagFull() and "full" or "not full")
 			)
 		end)
 
-		K.section("// เก็บไอเทมอีเวนท์", "// EVENT COLLECTOR")
-		K.input("ชื่อไอเทมที่จะเก็บ (ตรงบางส่วนก็ได้)", "Item name to collect (partial match ok)", pattern, "Candy", function(txt)
-			pattern = (txt or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		-- ---------- ป้องกันการโดนเตะ ----------
+		K.section("// ป้องกันการโดนเตะ + ความปลอดภัย", "// KICK PROTECTION + SAFETY")
+		local setGuard = K.status("", "", 48)
+		local function refreshGuard()
+			local th, en = Guard.text()
+			setGuard(th, en)
+		end
+		Guard.setOn(true)
+		K.toggle("ป้องกันโดนเตะ (ฟาร์มคริสต์มาส)", "Kick protection (Xmas farm)", true, function(v)
+			Guard.setOn(v)
+			refreshGuard()
 		end)
-		K.toggle("เก็บอัตโนมัติ", "Auto collect", false, function(v)
-			if v then col.start() else col.stop() end
-		end)
-		K.slider("ความเร็วเคลื่อนที่ (studs/วินาที)", "Move speed (studs/s)", 20, 120, speed, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) speed = v end)
+		refreshGuard()
+		K.toggle("โหมดลดความผิดปกติ (หน่วงสุ่ม + หยุดรอเมื่อฆาตกรใกล้)", "Low-profile mode (random delays + hold when the murderer is near)", true, function(v) safeMode = v end)
+		K.status("โหมดนี้แค่ทำให้การเก็บดูไม่สม่ำเสมอเหมือนคนเล่น ไม่ได้ทำให้มองไม่เห็นหรือรับประกันว่าไม่ถูกตรวจจับ", "This only makes the collecting less regular, like a player. It does not hide you and nothing here guarantees you are not detected", 48)
 
-		local setScan = K.status("กด สแกน เพื่อดูชื่อวัตถุที่แตะแล้วเกิดผลในแมพ", "Press Scan to list touchable objects in the map", 46)
-		K.buttons({
-			{"สแกนชื่อไอเทม", "Scan item names", function()
-				local counts = {}
-				for _, o in ipairs(workspace:GetDescendants()) do
-					if o:IsA("BasePart") and o:FindFirstChildOfClass("TouchInterest") and not isOtherCharPart(o) then
-						counts[o.Name] = (counts[o.Name] or 0) + 1
+		-- ---------- ฟาร์ม ----------
+		K.section("// ฟาร์มเหรียญคริสต์มาส (SnowToken)", "// CHRISTMAS COIN FARM (SnowToken)")
+		flyToggle = K.toggle("บินเก็บเหรียญคริสต์มาสอัตโนมัติ (ทะลุทุกอย่าง)", "Auto fly & collect Christmas coins (noclip)", false, function(v)
+			flyOn = v
+			flyTok = flyTok + 1
+			Guard.farm = v or warpBusy
+			if v then
+				if warpBusy then warpTok = warpTok + 1 end
+				startedAt = startedAt or os.clock()
+				Guard.setOn(true)
+				refreshGuard()
+				holdOn()
+				col.start()
+				local my = flyTok
+				task.spawn(function() -- stops itself when the bag is full / the coin target is reached
+					while flyOn and flyTok == my and gui.Parent do
+						task.wait(0.4)
+						if bagFull() or (capN > 0 and col.count >= capN) then
+							if flyToggle then flyToggle.set(false) end
+							toast("เก็บเหรียญคริสต์มาสครบแล้ว", "Christmas coins done")
+							if flingOnFull then fireFling() end
+							break
+						end
 					end
+				end)
+			else
+				col.stop()
+				if not warpBusy then holdOff() end
+			end
+		end)
+		K.slider("ความเร็วบินเก็บ (studs/วินาที)", "Fly speed (studs/s)", 10, 200, speed, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) speed = v end)
+		K.toggle("ทะลุทุกอย่างตอนเก็บ", "Noclip while collecting", true, function(v)
+			noclipOn = v
+			if not v then
+				holdOff()
+			elseif flyOn or warpBusy then
+				holdOn()
+			end
+		end)
+
+		local function stopWarp() warpTok = warpTok + 1 end
+		local function startWarp()
+			if warpBusy then return end
+			local _, hum0, root0 = myParts()
+			if not (hum0 and root0) or hum0.Health <= 0 then
+				toast("ตัวละครยังไม่พร้อม", "Character not ready")
+				return
+			end
+			if #xmasList() == 0 then
+				toast("ไม่พบเหรียญคริสต์มาสในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No Christmas coins in the map (wait for a round, or the event is not active)")
+				return
+			end
+			if flyOn and flyToggle then flyToggle.set(false) end
+			warpBusy = true
+			Guard.farm = true
+			Guard.setOn(true)
+			refreshGuard()
+			holdOn()
+			startedAt = startedAt or os.clock()
+			warpTok = warpTok + 1
+			local my = warpTok
+			local home = root0.CFrame
+			task.spawn(function()
+				local touched, goneN = 0, 0
+				local why = "empty"
+				pcall(function()
+					local seen = setmetatable({}, {__mode = "k"})
+					while true do
+						if warpTok ~= my or not gui.Parent then why = "stop" break end
+						if bagFull() or (capN > 0 and goneN >= capN) then why = "full" break end
+						if touched >= #xmasList() + goneN + 20 then why = "limit" break end
+						local _, hum, root = myParts()
+						if not (root and hum and hum.Health > 0) then why = "dead" break end
+						if Shared.farmHold and Shared.farmHold() then
+							task.wait(0.2)
+							continue
+						end
+						local best, bd = nil, math.huge
+						for _, c in ipairs(xmasList()) do
+							if c.Parent and not seen[c] then
+								local d = (c.Position - root.Position).Magnitude
+								if d < bd then best, bd = c, d end
+							end
+						end
+						if not best then why = "empty" break end
+						seen[best] = true
+						if safeMode then task.wait(0.05 + math.random() * 0.2) end
+						root.AssemblyLinearVelocity = Vector3.zero
+						root.CFrame = CFrame.new(best.Position)
+						if fti then
+							pcall(fti, root, best, 0)
+							pcall(fti, root, best, 1)
+						end
+						touched = touched + 1
+						local d2 = warpDelay
+						if safeMode then d2 = warpDelay * (0.8 + math.random() * 0.6) end
+						task.wait(d2)
+						if not best.Parent or not best:IsDescendantOf(workspace) then
+							goneN = goneN + 1
+							tokens = tokens + 1
+						end
+					end
+				end)
+				local _, hum, root = myParts()
+				if root and hum and hum.Health > 0 then
+					root.AssemblyLinearVelocity = Vector3.zero
+					root.CFrame = home
 				end
-				local arr = {}
-				for n, c in pairs(counts) do arr[#arr + 1] = {n, c} end
-				table.sort(arr, function(a, b) return a[2] > b[2] end)
-				if #arr == 0 then
-					setScan("ไม่พบวัตถุที่มี TouchInterest", "No parts with TouchInterest found")
-					return
-				end
-				local parts = {}
-				for i = 1, math.min(6, #arr) do parts[i] = esc(arr[i][1]) .. " x" .. arr[i][2] end
-				local s = table.concat(parts, ", ")
-				setScan("พบ: " .. s, "Found: " .. s)
+				if not flyOn then holdOff() end
+				warpBusy = false
+				Guard.farm = flyOn
+				local msg = {
+					full = {"วาร์ปเก็บเสร็จ: กระเป๋าเต็ม/ครบ (เก็บได้ %d)", "Warp collect done: bag full / target reached (%d collected)"},
+					empty = {"วาร์ปเก็บหยุด: ไม่มีเหรียญเหลือในแมพ (เก็บได้ %d)", "Warp collect stopped: no coins left (%d collected)"},
+					limit = {"วาร์ปเก็บหยุด: แตะเกินกำหนด (เก็บได้ %d)", "Warp collect stopped: touch limit (%d collected)"},
+					stop = {"หยุดวาร์ปเก็บแล้ว (เก็บได้ %d)", "Warp collect stopped (%d collected)"},
+					dead = {"วาร์ปเก็บหยุด: ตัวละครตาย (เก็บได้ %d)", "Warp collect stopped: character died (%d collected)"},
+				}
+				local m = msg[why] or msg.full
+				toast(string.format(m[1], goneN), string.format(m[2], goneN))
+				if why == "full" and flingOnFull then fireFling() end
+			end)
+		end
+		K.buttons({
+			{"เริ่ม: วาร์ปเก็บเลย", "START: warp & collect now", startWarp},
+			{"หยุด", "Stop", function()
+				stopWarp()
+				if flyOn and flyToggle then flyToggle.set(false) end
 			end},
-			{"รีเซ็ตตัวนับ", "Reset counter", function() col.resetCount() end},
 		})
+		K.slider("หยุดเมื่อเก็บครบกี่เหรียญ (0 = ดูจากกระเป๋าเต็มของเกม)", "Stop after N coins (0 = use the game's bag-full)", 0, 60, capN, function(v) local n = math.floor(v + 0.5) return n == 0 and "auto" or tostring(n) end, function(v) capN = math.floor(v + 0.5) end)
+		K.slider("หน่วงระหว่างเหรียญตอนวาร์ป (วินาที)", "Delay between coins when warping (s)", 0.2, 1.2, warpDelay, function(v) return string.format("%.2f s", v) end, function(v) warpDelay = v end)
+		K.toggle("เก็บเต็มแล้ว: ฟลิ้งฆาตกรออกแมพทันที", "When full: fling the murderer out of the map at once", false, function(v) flingOnFull = v end)
+		K.buttons({
+			{"รีเซ็ตตัวนับ", "Reset counter", function()
+				col.resetCount()
+				tokens = 0
+				startedAt = nil
+			end},
+		})
+		K.status("เหรียญอ่านจากโฟลเดอร์เหรียญ (Coin_Server ที่มี CoinID = SnowToken) ตามดัมพ์ของเกม ต้องมีรอบเล่นที่แมพโหลดแล้ว สถานะกระเป๋าเต็มอ่านจากหน้าจอกระเป๋าของเกม ยังไม่ได้ยืนยันกับเกมจริง ถ้าไม่ทำงานให้ตั้งจำนวนเหรียญเอง", "Coins come from the coin folder (Coin_Server with CoinID = SnowToken) as in the game dump; a round with a loaded map is needed. Bag-full is read from the game's bag HUD and is not confirmed in a live round; if it never triggers, set the coin count yourself", 76)
+
+		-- ---------- หน้า AFK ธีมคริสต์มาส ----------
+		K.section("// หน้า AFK ธีมคริสต์มาส (เปิดหลังเปิดฟาร์ม)", "// CHRISTMAS AFK SCREEN (turn on after the farm)")
+		local hide3d = true
+		local afkGui, afkConn
+		local function render3d(on) pcall(function() RunService:Set3dRenderingEnabled(on) end) end
+		local function closeAfk()
+			if afkConn then afkConn:Disconnect() afkConn = nil end
+			if afkGui then afkGui:Destroy() afkGui = nil end
+			render3d(true)
+		end
+		local function openAfk()
+			if afkGui then return end
+			local g = new("ScreenGui", {Name = "NEXORA_XmasAFK", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 1000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, nil)
+			local okH = pcall(function() g.Parent = gethui() end)
+			if not okH or not g.Parent then g.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+			afkGui = g
+			local bg = new("Frame", {Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Active = true}, g)
+			new("UIGradient", {Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(10, 38, 24), Color3.fromRGB(78, 14, 20))}, bg)
+			local rng = Random.new()
+			local flakes = {}
+			for i = 1, 36 do
+				local l = new("TextLabel", {BackgroundTransparency = 1, Text = "❄", Font = Enum.Font.GothamBold, TextSize = rng:NextInteger(12, 30), TextColor3 = Color3.fromRGB(235, 245, 255), TextTransparency = rng:NextNumber(0.1, 0.55), Size = UDim2.fromOffset(30, 30), ZIndex = 2}, bg)
+				flakes[i] = {l = l, x = rng:NextNumber(), y = rng:NextNumber(), sp = rng:NextNumber(0.05, 0.18), ph = rng:NextNumber(0, 6.28)}
+			end
+			local card = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(330, 230), BackgroundColor3 = Color3.fromRGB(12, 12, 14), BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 5}, bg)
+			corner(card, 18)
+			stroke(card, Color3.fromRGB(230, 70, 70), 0.2, 2)
+			new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 12), Size = UDim2.new(1, 0, 0, 26), Font = Enum.Font.GothamBold, TextSize = 18, TextColor3 = Color3.fromRGB(255, 215, 120), Text = "❄  NEXORA CHRISTMAS AFK  ❄", ZIndex = 6}, card)
+			local l1 = new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.GothamBold, TextSize = 15, TextColor3 = Color3.fromRGB(245, 245, 245), Text = "", ZIndex = 6}, card)
+			local l2 = new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 82), Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.Gotham, TextSize = 14, TextColor3 = Color3.fromRGB(190, 235, 200), Text = "", ZIndex = 6}, card)
+			local l3 = new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 110), Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.Gotham, TextSize = 14, TextColor3 = Color3.fromRGB(190, 215, 255), Text = "", ZIndex = 6}, card)
+			local l4 = new("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 138), Size = UDim2.new(1, 0, 0, 22), Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = Color3.fromRGB(255, 190, 190), Text = "", ZIndex = 6}, card)
+			local closeB = new("TextButton", {AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -14), Size = UDim2.fromOffset(190, 34), BackgroundColor3 = Color3.fromRGB(190, 40, 48), BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.fromRGB(255, 255, 255), Text = "ปิดหน้า AFK / Close", AutoButtonColor = true, ZIndex = 7}, card)
+			corner(closeB, 12)
+			closeB.MouseButton1Click:Connect(function()
+				if afkToggle then afkToggle.set(false) else closeAfk() end
+			end)
+			if hide3d then render3d(false) end
+			local acc, t0 = 0, os.clock()
+			afkConn = RunService.Heartbeat:Connect(function(dt)
+				for _, f in ipairs(flakes) do
+					f.y = f.y + f.sp * dt
+					if f.y > 1.05 then f.y = -0.05 f.x = rng:NextNumber() end
+					f.l.Position = UDim2.fromScale(f.x + math.sin(os.clock() + f.ph) * 0.01, f.y)
+				end
+				acc = acc + dt
+				if acc < 0.5 then return end
+				acc = 0
+				local up = os.clock() - (startedAt or t0)
+				l1.Text = string.format("เก็บเหรียญคริสต์มาสแล้ว: %d", total())
+				l2.Text = string.format("เวลาฟาร์ม: %02d:%02d", math.floor(up / 60), math.floor(up % 60))
+				l3.Text = "สถานะ: " .. (warpBusy and "วาร์ปเก็บอยู่" or (flyOn and "บินเก็บอยู่" or "ยังไม่ได้เปิดฟาร์ม")) .. " • กระเป๋า " .. (bagFull() and "เต็ม" or "ยังไม่เต็ม")
+				l4.Text = flingOnFull and "เก็บเต็ม = ฟลิ้งฆาตกรออกแมพ: เปิด" or "เก็บเต็ม = ฟลิ้งฆาตกร: ปิด"
+			end)
+		end
+		afkToggle = K.toggle("เปิดหน้า AFK ธีมคริสต์มาส", "Show the Christmas AFK screen", false, function(v)
+			if v then openAfk() else closeAfk() end
+		end)
+		K.toggle("ปิดการเรนเดอร์ 3D ตอน AFK (ลดการใช้เครื่อง)", "Turn off 3D rendering during AFK (saves CPU/GPU)", true, function(v)
+			hide3d = v
+			if afkGui then render3d(not v) end
+		end)
+
+		onCleanup(function()
+			flyTok = flyTok + 1
+			warpTok = warpTok + 1
+			Guard.farm = false
+			col.stop()
+			holdOff()
+			closeAfk()
+		end)
 	end
 
 	-- ===================== เพลง =====================
@@ -10959,7 +11240,7 @@ Shared.knifeSkin = knife -- the thrown-knife overlay and the throw sound use thi
 	guard("sheriff", buildSheriff)
 	local _ = Pages.skin -- create the Skin tab right after Sheriff so it sits in that order
 	guard("farm", buildFarm)
-	guard("event", buildEvent)
+	guard("xmas", buildXmas)
 	guard("music", buildMusic)
 	guard("decor", buildDecor)
 	guard("player", buildPlayer)
