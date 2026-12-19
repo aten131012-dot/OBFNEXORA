@@ -2392,7 +2392,53 @@ local function buildGames(Hub)
 		if cp and cp.Parent and cp:IsDescendantOf(workspace) then return cp end
 		return nil
 	end
+
 	Shared_findCoinContainer = findCoinContainer
+
+	-- ===== อยู่ในรอบจริงไหม: แมพโหลดอยู่ + ตัวเรายังมีชีวิต + เป็นผู้เล่นในรอบนี้ (ไม่ใช่ยืนอยู่ล็อบบี้/ดูเฉย ๆ) =====
+	-- ผู้เล่นในรอบ = มีบทบาทจากข้อมูลเกม หรือถือมีด/ปืน หรือถ้าอ่านบทบาทไม่ได้ ให้ดูว่าตัวเราอยู่ในขอบเขตของแมพ (ขอบเขตจากตำแหน่งเหรียญ)
+	-- "is the local player actually playing": map loaded + alive + (has a role / knife / gun, or stands inside the map bounds)
+	local __bnd = {cc = nil, min = nil, max = nil}
+	local function insideMapBounds(pos)
+		local cc = findCoinContainer()
+		if not cc then return false end
+		if __bnd.cc ~= cc then __bnd = {cc = cc, min = nil, max = nil} end
+		for _, d in ipairs(cc:GetDescendants()) do
+			if d:IsA("BasePart") then
+				local p = d.Position
+				if not __bnd.min then
+					__bnd.min, __bnd.max = p, p
+				else
+					local a, b = __bnd.min, __bnd.max
+					__bnd.min = Vector3.new(math.min(a.X, p.X), math.min(a.Y, p.Y), math.min(a.Z, p.Z))
+					__bnd.max = Vector3.new(math.max(b.X, p.X), math.max(b.Y, p.Y), math.max(b.Z, p.Z))
+				end
+			end
+		end
+		if not __bnd.min then return false end
+		local a, b = __bnd.min, __bnd.max
+		local mh, mv = 90, 250
+		return pos.X >= a.X - mh and pos.X <= b.X + mh and pos.Z >= a.Z - mh and pos.Z <= b.Z + mh and pos.Y >= a.Y - mv and pos.Y <= b.Y + mv
+	end
+	local __pT, __pV = -10, false
+	local function playingRound(force)
+		local now = os.clock()
+		if not force and now - __pT < 0.4 then return __pV end
+		__pT = now
+		local v = false
+		if roundActive() and isAlive(LocalPlayer) then
+			if RoleData[LocalPlayer.Name] ~= nil or hasTool(LocalPlayer, CFG.KNIFE_TOOL) or hasTool(LocalPlayer, CFG.GUN_TOOL) then
+				v = true
+			else
+				local _, _, root = myParts()
+				v = root ~= nil and insideMapBounds(root.Position)
+			end
+		end
+		__pV = v
+		return v
+	end
+	Shared.inRound = playingRound
+
 	local function instPos(o)
 		if o:IsA("BasePart") then return o.Position end
 		if o:IsA("Model") then return o:GetPivot().Position end
@@ -2648,7 +2694,7 @@ local function buildGames(Hub)
 	Shared.collState = {
 		idle = {"รอ", "idle"}, move = {"บินไปเหรียญ", "flying to a coin"}, touch = {"กำลังเก็บเหรียญ", "collecting"},
 		none = {"ไม่มีเหรียญที่เก็บได้ในแมพตอนนี้", "no collectable coin in the map right now"},
-		hold = {"หยุดรอ (ฆาตกรใกล้)", "holding (murderer near)"}, stuck = {"ติดอยู่ กำลังดึงออก", "stuck, pulling free"}, dead = {"ตัวละครตาย", "character dead"},
+		hold = {"หยุดรอ (ฆาตกรใกล้)", "holding (murderer near)"}, lobby = {"ไม่ได้เล่นอยู่ในด่าน รอรอบเริ่ม", "not playing in a round, waiting"}, stuck = {"ติดอยู่ กำลังดึงออก", "stuck, pulling free"}, dead = {"ตัวละครตาย", "character dead"},
 	}
 	local function makeCollector(findAll, getSpeed, interval)
 		-- count = ไปถึงเหรียญแล้ว / got = เหรียญหายไปจริงหลังแตะ / fail = ไปถึงแล้วแต่เก็บไม่เข้า ติดกันกี่เหรียญ (กระเป๋าเต็มจะขึ้นตรงนี้)
@@ -2700,10 +2746,17 @@ local function buildGames(Hub)
 				while C.on and C.token == my and gui.Parent do
 					local dt = RunService.Heartbeat:Wait()
 					local _, hum, root = myParts()
+
 					if not (root and hum and hum.Health > 0) then
 						C.state = "dead"
 						dwell, cur = nil, nil
+					elseif Shared.inRound and not Shared.inRound() then
+						-- ไม่ได้เล่นอยู่ในด่าน (ล็อบบี้/ตายแล้ว/แมพยังไม่โหลด): ไม่ขยับตัวละครเลย รอรอบถัดไป
+						C.state = "lobby"
+						dwell, cur = nil, nil
+						lastGain = os.clock()
 					elseif C.gate and C.gate() then
+
 						C.state = "hold"
 						lastGain = os.clock()
 					else
@@ -2782,12 +2835,70 @@ local function buildGames(Hub)
 
 	-- ===================== ตัวช่วยใหม่: ทะลุ + ลอยค้าง + ป้องกันโดนเตะ =====================
 	-- Float: จัดการ noclip ระหว่างฟาร์ม เรียก acquire/release เป็นคู่
+
+	-- คืนการควบคุมที่ฟาร์มอาจทำพัง (ปุ่มกระโดดหาย/เดินไม่ได้): เรียกตอนปิดฟาร์มทุกครั้ง และมีปุ่มกดเองในแท็บฟาร์ม/อีเวนท์
+	-- restores whatever a farm could leave broken: jump button gone / cannot walk
+	Shared.restoreControls = function()
+		local ch, hum, root = myParts()
+		if not (hum and root) or hum.Health <= 0 then return end
+		pcall(function() if hum.PlatformStand then hum.PlatformStand = false end end)
+		pcall(function() root.Anchored = false end)
+		pcall(function()
+			for _, st in ipairs({Enum.HumanoidStateType.Jumping, Enum.HumanoidStateType.Running, Enum.HumanoidStateType.Freefall, Enum.HumanoidStateType.GettingUp, Enum.HumanoidStateType.Landed}) do
+				if not hum:GetStateEnabled(st) then hum:SetStateEnabled(st, true) end
+			end
+		end)
+		pcall(function()
+			-- ปุ่มกระโดดบนมือถือจะซ่อนเมื่อแรงกระโดดเป็น 0 หรือปิดสถานะ Jumping ไว้
+			if hum.UseJumpPower then
+				if hum.JumpPower <= 0 then hum.JumpPower = 50 end
+			elseif hum.JumpHeight <= 0 then
+				hum.JumpHeight = 7.2
+			end
+			if hum.WalkSpeed <= 0 then hum.WalkSpeed = 16 end
+		end)
+		pcall(function()
+			local st = hum:GetState()
+			if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.PlatformStanding or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll then
+				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end)
+		pcall(function()
+			local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+			local pm = ps and ps:FindFirstChild("PlayerModule")
+			if pm then require(pm):GetControls():Enable(true) end
+		end)
+		pcall(function()
+			local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+			local tg = pg and pg:FindFirstChild("TouchGui")
+			local frame = tg and tg:FindFirstChild("TouchControlFrame")
+			local jb = frame and frame:FindFirstChild("JumpButton")
+			if tg and not tg.Enabled then tg.Enabled = true end
+			if frame and not frame.Visible then frame.Visible = true end
+			if jb and not jb.Visible then jb.Visible = true end
+		end)
+	end
+
 	local Float = {n = 0, changed = setmetatable({}, {__mode = "k"})}
+
 	-- Float only manages collision. Never attach a zero-velocity BodyVelocity:
 	-- it fights the collector's CFrame movement and can lock normal player controls.
+
+	local function floatRestoreCollision()
+		for p, oldCanCollide in pairs(Float.changed) do
+			if p.Parent then p.CanCollide = oldCanCollide end
+		end
+		Float.changed = setmetatable({}, {__mode = "k"})
+	end
 	local function floatStep()
 		local ch = LocalPlayer.Character
 		if not ch then return end
+		-- ไม่ได้อยู่ในรอบ (ล็อบบี้/ตาย): ห้ามทะลุพื้น คืนการชนทันที แล้วรอจนกลับเข้ารอบ
+		if Shared.inRound and not Shared.inRound() then
+			floatRestoreCollision()
+			return
+		end
+
 		for _, p in ipairs(ch:GetDescendants()) do
 			if p:IsA("BasePart") and p.CanCollide then
 				Float.changed[p] = p.CanCollide
@@ -2814,12 +2925,12 @@ local function buildGames(Hub)
 		Float.n = Float.n - 1
 		if Float.n > 0 then return end
 		if Float.conn then Float.conn:Disconnect() Float.conn = nil end
+
 		-- No movement actuator is created; keep normal Humanoid controls available.
-		for p, oldCanCollide in pairs(Float.changed) do
-			if p.Parent then p.CanCollide = oldCanCollide end
+		floatRestoreCollision()
+		pcall(Shared.restoreControls)
 		end
-		Float.changed = setmetatable({}, {__mode = "k"})
-	end
+
 
 	-- Guard: ป้องกันโดนเตะ (ฝั่งเครื่องเราเท่านั้น)
 	--  1) บล็อกคำสั่ง LocalPlayer:Kick() ที่เกมสั่งจากสคริปต์ฝั่งเรา (ต้องมี hookmetamethod)
@@ -4732,14 +4843,21 @@ Shared.pull = pullGun -- hotkey (see Imported)
 
 		-- ปุ่มลอย "ฆ่าทุกคน" (ลากย้ายได้) วางซ้ายของปุ่มปามีด
 		local kgui = nil
+
 		local function setKillAllBtn(v)
-			if kgui then kgui:Destroy() kgui = nil end
+			if kgui then pcall(function() kgui:Destroy() end) kgui = nil end
 			if not v then return end
-			kgui = new("ScreenGui", {Name = "GUINO1_KILLALLBTN", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 50, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, nil)
-			local okK = pcall(function() kgui.Parent = gethui() end)
-			if not okK or not kgui.Parent then kgui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
-			mkFloatBtn(kgui, -90, "Murderer", function() killAll() end, "KILL ALL")
+			local g = new("ScreenGui", {Name = "GUINO1_KILLALLBTN", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 60, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, nil)
+			-- ลองหลายที่ไล่ไปจนกว่าจะติดจริง (gethui อาจคืนค่าได้แต่ติดพาเรนต์ไม่ได้ในบางตัวรัน)
+			local okK = pcall(function() g.Parent = gethui() end)
+			if not okK or not g.Parent then pcall(function() g.Parent = LocalPlayer:WaitForChild("PlayerGui", 5) end) end
+			if not g.Parent then pcall(function() g.Parent = game:GetService("CoreGui") end) end
+			if not g.Parent then toast("สร้างปุ่มลอยไม่ได้ (ติดพาเรนต์ UI ไม่ได้)", "Could not create the floating button (no UI parent)") return end
+			kgui = g
+			-- วางที่กึ่งกลางจอซ้ายของปุ่มปามีด (แถวเดียวกัน) พร้อมไอคอน ไม่ให้ไปทับปุ่มอื่น
+			mkFloatBtn(g, -90, "Murderer", function() task.spawn(killAll) end, "KILL ALL", 10739290877, 0.5)
 		end
+
 		K.toggle("ปุ่มลอย: ฆ่าทุกคน (ลากย้ายได้)", "Floating button: Kill all (draggable)", false, setKillAllBtn)
 
 		-- ---------- ปามีดใส่คนใกล้สุด + ปุ่มลอย ----------
@@ -5735,8 +5853,11 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					end
 				end)
 			else
+
 				col.stop()
 				if not fastBusy then holdOff() end
+				pcall(Shared.restoreControls)
+
 			end
 		end)
 		K.toggle("ทะลุทุกอย่างตอนลอยเก็บเหรียญ", "Noclip while collecting", true, function(v)
@@ -5749,7 +5870,10 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		end)
 		K.slider("ความเร็วเคลื่อนที่ (studs/วินาที)", "Move speed (studs/s)", 10, 120, speed, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) speed = v end)
 		K.buttons({
+
 			{"รีเซ็ตตัวนับ", "Reset counter", function() col.resetCount() fastInfo = nil end},
+			{"แก้ปุ่มกระโดด/ควบคุมหาย", "Fix missing jump button / controls", function() Shared.restoreControls() end},
+
 			{"คัดลอกรายงานเหรียญ", "Copy coin report", function()
 				local L = {}
 				local list = coinList()
@@ -5797,11 +5921,18 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				if fastToggle then fastToggle.set(false) end
 				return
 			end
+
+			if not Shared.inRound(true) then
+				toast("ไม่ได้เล่นอยู่ในด่าน: ฟาร์มทำงานเฉพาะตอนอยู่ในรอบ", "You are not playing in a round: the farm only runs during a round")
+				if fastToggle then fastToggle.set(false) end
+				return
+			end
 			if #Shared.liveCoins(coinList()) == 0 then
 				toast("ไม่พบเหรียญอีเวนท์ในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No event coins in the map (wait for a round, or the event is not active)")
 				if fastToggle then fastToggle.set(false) end
 				return
 			end
+
 			-- ฟาร์มลอยกับฟาร์มเร็วไม่รันพร้อมกัน
 			col.stop()
 			floatFarmOn = false
@@ -5837,7 +5968,10 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				pcall(function()
 					local seen = setmetatable({}, {__mode = "k"})
 					while true do
+
 						if fastTok ~= my or not gui.Parent then why = "stop" break end
+						if not Shared.inRound() then why = "out" break end -- ออกจากรอบ/ตาย/ล็อบบี้ = หยุดทันที
+
 						if collected() >= capN or (xmasBagFull() and failRun >= 1) then why = "full" break end
 						if touched >= capN + 20 then why = "limit" break end
 						local _, hum, root = myParts()
@@ -5876,13 +6010,16 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				end)
 				if evConn then evConn:Disconnect() end
 				-- กลับที่เดิม (ถ้ายังมีชีวิต) แล้วคืนสถานะ
+
 				local _, hum, root = myParts()
-				if root and hum and hum.Health > 0 then
+				if root and hum and hum.Health > 0 and Shared.inRound(true) then -- กลับจุดเดิมเฉพาะตอนยังอยู่ในรอบ
 					root.AssemblyLinearVelocity = Vector3.zero
 					root.CFrame = home
 				end
 				if not floatFarmOn then holdOff() end
 				fastBusy = false
+				pcall(Shared.restoreControls)
+
 				Guard.farm = floatFarmOn
 				if fastToggle then fastToggle.set(false) end
 				local msg = {
@@ -5890,7 +6027,10 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					limit = {"ฟาร์มเร็วหยุด: แตะเกินกำหนดแล้วแต่นับได้ %d (ยอดนับอาจไม่ตรง ลองลดจำนวนเหรียญ)", "Fast farm stopped: touch limit reached, counted %d (count may be off)"},
 					empty = {"ฟาร์มเร็วหยุด: ไม่มีเหรียญเหลือในแมพ (เก็บได้ %d)", "Fast farm stopped: no coins left (collected %d)"},
 					stop = {"ปิดฟาร์มเร็วแล้ว (เก็บได้ %d)", "Fast farm off (collected %d)"},
+
 					dead = {"ฟาร์มเร็วหยุด: ตัวละครตาย (เก็บได้ %d)", "Fast farm stopped: character died (collected %d)"},
+					out = {"ฟาร์มเร็วหยุด: ไม่ได้เล่นอยู่ในด่านแล้ว (เก็บได้ %d)", "Fast farm stopped: no longer playing in a round (collected %d)"},
+
 				}
 				local m = msg[why] or msg.full
 				fastInfo = {string.format(m[1], collected()), string.format(m[2], collected())}
@@ -6050,34 +6190,22 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		local col = makeCollector(xmasList, function() return safeMode and math.min(speed, 32) or speed end, 1.0)
 		col.gate = function() return Shared.farmHold ~= nil and Shared.farmHold() end -- safe farm: murderer close, wait in place
 
-		-- Event farm uses noclip only. Do NOT use Float.acquire() here: its zero-velocity
-		-- BodyVelocity locks the Humanoid in place and prevents normal walking/jumping.
-		local eventNoClipConn = nil
-		local eventNoClipSaved = setmetatable({}, {__mode = "k"})
+		-- Event farm shares the Float noclip manager (collision only, no BodyVelocity, ref-counted).
+		-- It runs only while we are really inside a round, so the lobby floor stays solid and nothing is left behind.
+		local eventHeld = false
 		local function holdOn()
-			if not noclipOn or eventNoClipConn then return end
-			eventNoClipConn = RunService.Stepped:Connect(function()
-				local ch = LocalPlayer.Character
-				if not ch then return end
-				for _, part in ipairs(ch:GetDescendants()) do
-					if part:IsA("BasePart") then
-						if eventNoClipSaved[part] == nil then eventNoClipSaved[part] = part.CanCollide end
-						part.CanCollide = false
-					end
-				end
-			end)
+			if not noclipOn or eventHeld then return end
+			eventHeld = true
+			Float.acquire()
 		end
 		local function holdOff()
-			if eventNoClipConn then eventNoClipConn:Disconnect() eventNoClipConn = nil end
-			for part, wasCollidable in pairs(eventNoClipSaved) do
-				if part and part.Parent then pcall(function() part.CanCollide = wasCollidable end) end
-			end
-			eventNoClipSaved = setmetatable({}, {__mode = "k"})
+			if not eventHeld then return end
+			eventHeld = false
+			Float.release()
 		end
-		-- Noclip is enabled only while a farm is running AND event coins are present.
 		task.spawn(function()
 			while gui.Parent do
-				local shouldNoClip = noclipOn and (flyOn or warpBusy) and (#Shared.liveCoins(xmasList()) > 0)
+				local shouldNoClip = noclipOn and (flyOn or warpBusy) and Shared.inRound() and (#Shared.liveCoins(xmasList()) > 0)
 				if shouldNoClip then holdOn() else holdOff() end
 				task.wait(0.35)
 			end
@@ -6170,8 +6298,11 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					end
 				end)
 			else
+
 				col.stop()
 				if not warpBusy then holdOff() end
+				pcall(Shared.restoreControls)
+
 			end
 		end)
 		K.slider("ความเร็วบินเก็บ (studs/วินาที) โหมดลดความผิดปกติจำกัดไม่เกิน 32", "Fly speed (studs/s), low-profile mode caps it at 32", 10, 100, speed, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) speed = v end)
@@ -6193,19 +6324,26 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				if warpToggle then warpToggle.set(false) end
 				return
 			end
+
+			if not Shared.inRound(true) then
+				toast("ไม่ได้เล่นอยู่ในด่าน: ฟาร์มทำงานเฉพาะตอนอยู่ในรอบ", "You are not playing in a round: the farm only runs during a round")
+				if warpToggle then warpToggle.set(false) end
+				return
+			end
 			if #Shared.liveCoins(xmasList()) == 0 then
 				toast("ไม่พบเหรียญอีเวนท์ในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No event coins in the map (wait for a round, or the event is not active)")
 				if warpToggle then warpToggle.set(false) end
 				return
 			end
+
 			if flyOn and flyToggle then flyToggle.apply(false) end
 			warpBusy = true
 			Guard.farm = true
 			Guard.setOn(true)
 			refreshGuard()
-			-- Event warp moves by CFrame; do not attach Float's zero-velocity BodyVelocity.
-			-- That actuator cancels normal walking and jumping while the event farm is active.
-			if floatHeld and not flyOn then holdOff() end
+
+			-- Event warp moves by CFrame only (no velocity actuator), so walking and jumping stay available.
+
 			startedAt = startedAt or os.clock()
 			warpTok = warpTok + 1
 			local my = warpTok
@@ -6216,7 +6354,10 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				pcall(function()
 					local seen = setmetatable({}, {__mode = "k"})
 					while true do
+
 						if warpTok ~= my or not gui.Parent then why = "stop" break end
+						if not Shared.inRound() then why = "out" break end -- ออกจากรอบ/ตาย/ล็อบบี้ = หยุดทันที
+
 						if (bagFull() and failRun >= 1) or (capN > 0 and goneN >= capN) then why = "full" break end
 						if touched >= #xmasList() + goneN + 20 then why = "limit" break end
 						local _, hum, root = myParts()
@@ -6272,20 +6413,26 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 						end
 					end
 				end)
+
 				local _, hum, root = myParts()
-				if root and hum and hum.Health > 0 then
+				if root and hum and hum.Health > 0 and Shared.inRound(true) then -- กลับจุดเดิมเฉพาะตอนยังอยู่ในรอบ ไม่งั้นจะลากตัวจากล็อบบี้กลับเข้าแมพ
 					root.AssemblyLinearVelocity = Vector3.zero
 					root.CFrame = home
 				end
 				if not flyOn then holdOff() end
 				warpBusy = false
+				pcall(Shared.restoreControls)
+
 				Guard.farm = flyOn
 				local msg = {
 					full = {"วาร์ปเก็บเสร็จ: กระเป๋าเต็ม/ครบ (เก็บได้ %d)", "Warp collect done: bag full / target reached (%d collected)"},
 					empty = {"วาร์ปเก็บหยุด: ไม่มีเหรียญเหลือในแมพ (เก็บได้ %d)", "Warp collect stopped: no coins left (%d collected)"},
 					limit = {"วาร์ปเก็บหยุด: แตะเกินกำหนด (เก็บได้ %d)", "Warp collect stopped: touch limit (%d collected)"},
 					stop = {"หยุดวาร์ปเก็บแล้ว (เก็บได้ %d)", "Warp collect stopped (%d collected)"},
+
 					dead = {"วาร์ปเก็บหยุด: ตัวละครตาย (เก็บได้ %d)", "Warp collect stopped: character died (%d collected)"},
+					out = {"วาร์ปเก็บหยุด: ไม่ได้เล่นอยู่ในด่านแล้ว (เก็บได้ %d)", "Warp collect stopped: no longer playing in a round (%d collected)"},
+
 				}
 				local m = msg[why] or msg.full
 				toast(string.format(m[1], goneN), string.format(m[2], goneN))
@@ -6315,7 +6462,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		task.spawn(function()
 			while gui.Parent do
 				pcall(function()
-					local act = roundActive()
+					local act = Shared.inRound()
 					if act and not autoLast then autoEdge = os.clock() end
 					if not act then autoRan = false end
 					autoLast = act
@@ -6334,10 +6481,13 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		end)
 		K.buttons({
 			{"รีเซ็ตตัวนับ", "Reset counter", function()
+
 				col.resetCount()
 				tokens = 0
 				startedAt = nil
-			end},
+				end},
+				{"แก้ปุ่มกระโดด/ควบคุมหาย", "Fix missing jump button / controls", function() Shared.restoreControls() end},
+
 		})
 		K.status("เหรียญอีเวนท์อ่านจากโฟลเดอร์เหรียญ (Coin_Server ที่ CoinID ไม่ใช่ Coin เช่น SnowToken / Egg / BeachBall / Candy) ต้องมีรอบเล่นที่แมพโหลดแล้ว สถานะกระเป๋าเต็มอ่านจากหน้าจอกระเป๋าของเกม ยังไม่ได้ยืนยันในรอบจริง ถ้าไม่หยุดเองให้ตั้งจำนวนเหรียญ", "Event coins are read from the coin folder (Coin_Server whose CoinID is not Coin, e.g. SnowToken / Egg / BeachBall / Candy); a round with a loaded map is needed. Bag-full is read from the game's bag HUD and is not confirmed in a live round; if it never triggers, set the coin count", 76)
 
@@ -9538,7 +9688,7 @@ mkFloatBtn(panicGui, -230, "Murderer", turnOffAll, "PANIC OFF")
 		task.spawn(function()
 			while gui.Parent do
 				pcall(function()
-					local act = roundActive()
+					local act = Shared.inRound()
 					if act and not lastAct then edgeT = os.clock() end
 					if not act then ran = false end
 					lastAct = act
