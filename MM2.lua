@@ -2750,11 +2750,6 @@ local function buildGames(Hub)
 					if not (root and hum and hum.Health > 0) then
 						C.state = "dead"
 						dwell, cur = nil, nil
-					elseif Shared.inRound and not Shared.inRound() then
-						-- ไม่ได้เล่นอยู่ในด่าน (ล็อบบี้/ตายแล้ว/แมพยังไม่โหลด): ไม่ขยับตัวละครเลย รอรอบถัดไป
-						C.state = "lobby"
-						dwell, cur = nil, nil
-						lastGain = os.clock()
 					elseif C.gate and C.gate() then
 
 						C.state = "hold"
@@ -2838,7 +2833,7 @@ local function buildGames(Hub)
 
 	-- คืนการควบคุมที่ฟาร์มอาจทำพัง (ปุ่มกระโดดหาย/เดินไม่ได้): เรียกตอนปิดฟาร์มทุกครั้ง และมีปุ่มกดเองในแท็บฟาร์ม/อีเวนท์
 	-- restores whatever a farm could leave broken: jump button gone / cannot walk
-	Shared.restoreControls = function()
+	local function restoreControlsNow()
 		local ch, hum, root = myParts()
 		if not (hum and root) or hum.Health <= 0 then return end
 		pcall(function() if hum.PlatformStand then hum.PlatformStand = false end end)
@@ -2878,6 +2873,13 @@ local function buildGames(Hub)
 			if jb and not jb.Visible then jb.Visible = true end
 		end)
 	end
+	-- ปิดฟาร์มแล้วคืนการเดิน/กระโดดทันที และย้ำอีก 2 ครั้ง กันสถานะที่ค้างจากลูปที่เพิ่งหยุด
+	-- on switch-off: restore walking / jumping at once and again twice, in case the loop that just stopped left something behind
+	Shared.restoreControls = function()
+		restoreControlsNow()
+		task.delay(0.15, function() pcall(restoreControlsNow) end)
+		task.delay(0.6, function() pcall(restoreControlsNow) end)
+	end
 
 	local Float = {n = 0, changed = setmetatable({}, {__mode = "k"})}
 
@@ -2894,11 +2896,6 @@ local function buildGames(Hub)
 		local ch = LocalPlayer.Character
 		if not ch then return end
 		-- ไม่ได้อยู่ในรอบ (ล็อบบี้/ตาย): ห้ามทะลุพื้น คืนการชนทันที แล้วรอจนกลับเข้ารอบ
-		if Shared.inRound and not Shared.inRound() then
-			floatRestoreCollision()
-			return
-		end
-
 		for _, p in ipairs(ch:GetDescendants()) do
 			if p:IsA("BasePart") and p.CanCollide then
 				Float.changed[p] = p.CanCollide
@@ -4854,8 +4851,8 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			if not g.Parent then pcall(function() g.Parent = game:GetService("CoreGui") end) end
 			if not g.Parent then toast("สร้างปุ่มลอยไม่ได้ (ติดพาเรนต์ UI ไม่ได้)", "Could not create the floating button (no UI parent)") return end
 			kgui = g
-			-- วางที่กึ่งกลางจอซ้ายของปุ่มปามีด (แถวเดียวกัน) พร้อมไอคอน ไม่ให้ไปทับปุ่มอื่น
-			mkFloatBtn(g, -90, "Murderer", function() task.spawn(killAll) end, "KILL ALL", 10739290877, 0.5)
+			-- วางเหนือปุ่มปามีด (คนละปุ่ม คนละตำแหน่ง) พร้อมไอคอน ไม่ให้ไปทับปุ่มอื่น
+			mkFloatBtn(g, -14, "Murderer", function() task.spawn(killAll) end, "KILL ALL", 10739290877, 0.34)
 		end
 
 		K.toggle("ปุ่มลอย: ฆ่าทุกคน (ลากย้ายได้)", "Floating button: Kill all (draggable)", false, setKillAllBtn)
@@ -5922,11 +5919,6 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				return
 			end
 
-			if not Shared.inRound(true) then
-				toast("ไม่ได้เล่นอยู่ในด่าน: ฟาร์มทำงานเฉพาะตอนอยู่ในรอบ", "You are not playing in a round: the farm only runs during a round")
-				if fastToggle then fastToggle.set(false) end
-				return
-			end
 			if #Shared.liveCoins(coinList()) == 0 then
 				toast("ไม่พบเหรียญอีเวนท์ในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No event coins in the map (wait for a round, or the event is not active)")
 				if fastToggle then fastToggle.set(false) end
@@ -5970,7 +5962,6 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					while true do
 
 						if fastTok ~= my or not gui.Parent then why = "stop" break end
-						if not Shared.inRound() then why = "out" break end -- ออกจากรอบ/ตาย/ล็อบบี้ = หยุดทันที
 
 						if collected() >= capN or (xmasBagFull() and failRun >= 1) then why = "full" break end
 						if touched >= capN + 20 then why = "limit" break end
@@ -6205,7 +6196,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		end
 		task.spawn(function()
 			while gui.Parent do
-				local shouldNoClip = noclipOn and (flyOn or warpBusy) and Shared.inRound() and (#Shared.liveCoins(xmasList()) > 0)
+				local shouldNoClip = noclipOn and (flyOn or warpBusy) and (#Shared.liveCoins(xmasList()) > 0)
 				if shouldNoClip then holdOn() else holdOff() end
 				task.wait(0.35)
 			end
@@ -6325,11 +6316,6 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				return
 			end
 
-			if not Shared.inRound(true) then
-				toast("ไม่ได้เล่นอยู่ในด่าน: ฟาร์มทำงานเฉพาะตอนอยู่ในรอบ", "You are not playing in a round: the farm only runs during a round")
-				if warpToggle then warpToggle.set(false) end
-				return
-			end
 			if #Shared.liveCoins(xmasList()) == 0 then
 				toast("ไม่พบเหรียญอีเวนท์ในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No event coins in the map (wait for a round, or the event is not active)")
 				if warpToggle then warpToggle.set(false) end
@@ -6356,7 +6342,6 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					while true do
 
 						if warpTok ~= my or not gui.Parent then why = "stop" break end
-						if not Shared.inRound() then why = "out" break end -- ออกจากรอบ/ตาย/ล็อบบี้ = หยุดทันที
 
 						if (bagFull() and failRun >= 1) or (capN > 0 and goneN >= capN) then why = "full" break end
 						if touched >= #xmasList() + goneN + 20 then why = "limit" break end
