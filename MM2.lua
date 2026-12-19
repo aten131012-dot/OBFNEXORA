@@ -2632,15 +2632,48 @@ local function buildGames(Hub)
 	end
 	-- ---------- ตัวเก็บของอัตโนมัติ (ใช้ร่วมกันระหว่างฟาร์มเหรียญกับอีเวนท์) ----------
 	-- findAll() คืนรายการ BasePart เป้าหมาย / getSpeed() คืนความเร็ว studs ต่อวินาที / interval = ระยะสแกนใหม่ (วินาที)
+	-- เหรียญที่ยังเก็บได้ = ยังอยู่ในแมพและยังมี TouchInterest (เหรียญที่เก็บแล้วเกมถอด TouchInterest ออก แต่ตัวเหรียญอาจค้างอยู่ชั่วครู่)
+	-- ถ้าเหรียญในแมพนี้ไม่มี TouchInterest ให้เห็นเลย จะไม่กรอง (กันตัวกรองทำให้ฟาร์มหยุดเอง)
+	Shared.touchMap = nil
+	Shared.liveCoins = function(list)
+		local out, n = {}, 0
+		for _, c in ipairs(list) do
+			if c.Parent and c:IsDescendantOf(workspace) and c:FindFirstChildWhichIsA("TouchTransmitter") then
+				n = n + 1
+				out[n] = c
+			end
+		end
+		if n > 0 then
+			Shared.touchMap = out[1].Parent
+			return out
+		end
+		local tm, first = Shared.touchMap, list[1]
+		if tm and tm.Parent and first and first:IsDescendantOf(tm) then return out end
+		return list
+	end
+	Shared.coinLive = function(c)
+		if not (c and c.Parent and c:IsDescendantOf(workspace)) then return false end
+		local tm = Shared.touchMap
+		if tm and tm.Parent and c:IsDescendantOf(tm) then
+			return c:FindFirstChildWhichIsA("TouchTransmitter") ~= nil
+		end
+		return true
+	end
+	Shared.collState = {
+		idle = {"รอ", "idle"}, move = {"บินไปเหรียญ", "flying to a coin"}, touch = {"กำลังเก็บเหรียญ", "collecting"},
+		none = {"ไม่มีเหรียญที่เก็บได้ในแมพตอนนี้", "no collectable coin in the map right now"},
+		hold = {"หยุดรอ (ฆาตกรใกล้)", "holding (murderer near)"}, stuck = {"ติดอยู่ กำลังดึงออก", "stuck, pulling free"}, dead = {"ตัวละครตาย", "character dead"},
+	}
 	local function makeCollector(findAll, getSpeed, interval)
-		local C = {on = false, token = 0, count = 0}
+		-- count = ไปถึงเหรียญแล้ว / got = เหรียญหายไปจริงหลังแตะ / fail = ไปถึงแล้วแต่เก็บไม่เข้า ติดกันกี่เหรียญ (กระเป๋าเต็มจะขึ้นตรงนี้)
+		local C = {on = false, token = 0, count = 0, got = 0, fail = 0, state = "idle"}
 		local visited = setmetatable({}, {__mode = "k"})
 		local cache, lastScan = {}, -100
 		local function candidates()
 			local t = os.clock()
 			if t - lastScan > interval then
 				lastScan = t
-				cache = findAll() or {}
+				cache = Shared.liveCoins(findAll() or {})
 			end
 			return cache
 		end
@@ -2649,46 +2682,108 @@ local function buildGames(Hub)
 			local now = os.clock()
 			local best, bd = nil, math.huge
 			for _, part in ipairs(candidates()) do
-				if part.Parent and (visited[part] == nil or now - visited[part] > 8) then
+				if (visited[part] == nil or now - visited[part] > 8) and Shared.coinLive(part) then
 					local d = (part.Position - pos).Magnitude
 					if d < bd then best, bd = part, d end
 				end
 			end
 			return best
 		end
-		function C.seen() return #candidates() end
-		function C.resetCount() C.count = 0 end
+		function C.seen()
+			local n = 0
+			for _, part in ipairs(candidates()) do
+				if Shared.coinLive(part) then n = n + 1 end
+			end
+			return n
+		end
+		function C.resetCount() C.count = 0 C.got = 0 C.fail = 0 end
 		function C.stop()
 			C.on = false
 			C.token = C.token + 1
+			C.state = "idle"
 		end
 		function C.start()
 			if C.on then return end
 			C.on = true
 			C.token = C.token + 1
+			C.state, C.fail = "idle", 0
 			local my = C.token
 			task.spawn(function()
+				local dwell = nil -- เหรียญที่ไปถึงแล้วและกำลังรอให้เก็บเข้า {part, t0, last}
+				local cur, bestDist, lastGain, stuckN = nil, math.huge, os.clock(), 0
 				while C.on and C.token == my and gui.Parent do
 					local dt = RunService.Heartbeat:Wait()
 					local _, hum, root = myParts()
-					if root and hum and hum.Health > 0 and not (C.gate and C.gate()) then
-						local target = pick(root.Position)
-						if target then
-							local goal = target.Position
-							local delta = goal - root.Position
-							local dist = delta.Magnitude
-							local step = math.max(10, getSpeed()) * dt
-							root.AssemblyLinearVelocity = Vector3.zero
-							if dist <= step then
-								root.CFrame = root.CFrame.Rotation + goal
-								if fti then
-									pcall(fti, root, target, 0)
-									pcall(fti, root, target, 1)
-								end
-								visited[target] = os.clock()
-								C.count = C.count + 1
+					if not (root and hum and hum.Health > 0) then
+						C.state = "dead"
+						dwell, cur = nil, nil
+					elseif C.gate and C.gate() then
+						C.state = "hold"
+						lastGain = os.clock()
+					else
+						if hum.Sit then hum.Sit = false end -- นั่งอยู่จะขยับไม่ได้
+						if dwell then
+							-- อยู่ที่เหรียญ: ค้างไว้จนเก็บเข้า (เหรียญหาย/ถอด TouchInterest) หรือครบ 0.7 วิ แล้วค่อยไปเหรียญถัดไป
+							local part, now = dwell.part, os.clock()
+							if not Shared.coinLive(part) then
+								C.got = C.got + 1
+								C.fail = 0
+								visited[part] = now
+								dwell, cur = nil, nil
+							elseif now - dwell.t0 >= 0.7 then
+								C.fail = C.fail + 1
+								visited[part] = now
+								dwell, cur = nil, nil
 							else
-								root.CFrame = root.CFrame + delta.Unit * step
+								C.state = "touch"
+								root.AssemblyLinearVelocity = Vector3.zero
+								root.CFrame = root.CFrame.Rotation + part.Position
+								if fti and now - dwell.last >= 0.12 then
+									dwell.last = now
+									pcall(fti, root, part, 0)
+									pcall(fti, root, part, 1)
+								end
+							end
+						else
+							local target = pick(root.Position)
+							if not target then
+								C.state = "none"
+								cur = nil
+								lastGain = os.clock()
+							else
+								if target ~= cur then
+									cur, bestDist, lastGain, stuckN = target, math.huge, os.clock(), 0
+								end
+								local goal = target.Position
+								local delta = goal - root.Position
+								local dist = delta.Magnitude
+								local step = math.max(10, getSpeed()) * dt
+								root.AssemblyLinearVelocity = Vector3.zero
+								if dist <= step then
+									C.state = "touch"
+									root.CFrame = root.CFrame.Rotation + goal
+									C.count = C.count + 1
+									if fti then
+										pcall(fti, root, target, 0)
+										pcall(fti, root, target, 1)
+									end
+									dwell = {part = target, t0 = os.clock(), last = os.clock()}
+								else
+									C.state = "move"
+									if dist < bestDist - 0.5 then bestDist, lastGain = dist, os.clock() end
+									if os.clock() - lastGain > 1.5 then
+										-- ไม่เข้าใกล้เหรียญมา 1.5 วิ: ปลดสถานะที่ล็อกตัว แล้วโดดข้ามทีละไม่เกิน 35 สตั๊ด
+										C.state = "stuck"
+										stuckN = stuckN + 1
+										hum.PlatformStand = false
+										root.Anchored = false
+										root.CFrame = root.CFrame + delta.Unit * math.min(dist, 35)
+										bestDist, lastGain = math.huge, os.clock()
+										if stuckN >= 6 then visited[target] = os.clock() end -- ไปไม่ถึงจริง ๆ ข้ามไปเหรียญอื่นก่อน
+									else
+										root.CFrame = root.CFrame + delta.Unit * step
+									end
+								end
 							end
 						end
 					end
@@ -2781,7 +2876,8 @@ local function buildGames(Hub)
 	local function voidWatch()
 		local _, hum, root = myParts()
 		if not (root and hum and hum.Health > 0) then return end
-		if root.Position.Y < workspace.FallenPartsDestroyHeight + 60 then
+		local margin = Guard.farm and 10 or 60 -- ฟาร์มลอยทะลุพื้นตั้งใจ จึงดึงกลับเฉพาะตอนใกล้ระดับทำลายจริง ๆ
+		if root.Position.Y < workspace.FallenPartsDestroyHeight + margin then
 			if lastSafe then
 				root.AssemblyLinearVelocity = Vector3.zero
 				root.CFrame = lastSafe
@@ -5584,13 +5680,18 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 
 		local setInfo = K.status("-", "-")
 		local fastInfo = nil
+		local function setInfoS(th, en)
+			local stt = col.on and Shared.collState[col.state] or nil
+			if stt then th, en = th .. "  •  " .. stt[1], en .. "  •  " .. stt[2] end
+			setInfo(th, en)
+		end
 		onSample(function()
 			if fastInfo then
 				setInfo(fastInfo[1], fastInfo[2])
 				return
 			end
 			local tgt = col.seen()
-			setInfo(
+			setInfoS(
 				string.format("ไปถึงเหรียญแล้ว %d  •  เป้าหมายตอนนี้ %d  •  Coin_Server ทั้งหมด %d (อีเวนท์ %d)%s", col.count, tgt, scanInfo.total, scanInfo.event, scanInfo.usedAll and scanInfo.total > 0 and "  •  แยกอีเวนท์ไม่ได้ ใช้ทั้งหมด" or ""),
 				string.format("Reached %d coins  •  Targets now %d  •  Coin_Server total %d (event %d)%s", col.count, tgt, scanInfo.total, scanInfo.event, scanInfo.usedAll and scanInfo.total > 0 and "  •  cannot tell event coins apart, using all" or "")
 			)
@@ -5636,7 +5737,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				end
 				holdOn()
 				col.start()
-				if #coinList() == 0 then
+				if #Shared.liveCoins(coinList()) == 0 then
 					toast("ไม่พบเหรียญเป้าหมายในแมพ (ดูตัวเลขในแถบสถานะ หรือกดคัดลอกรายงานเหรียญ)", "No target coins found (see the status row, or copy the coin report)")
 				end
 				local my = floatTok
@@ -5713,7 +5814,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				if fastToggle then fastToggle.set(false) end
 				return
 			end
-			if #coinList() == 0 then
+			if #Shared.liveCoins(coinList()) == 0 then
 				toast("ไม่พบเหรียญอีเวนท์ในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No event coins in the map (wait for a round, or the event is not active)")
 				if fastToggle then fastToggle.set(false) end
 				return
@@ -5730,7 +5831,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			holdOn()
 			local home = root0.CFrame
 			task.spawn(function()
-				local touched, goneN, evN = 0, 0, 0
+				local touched, goneN, evN, failRun = 0, 0, 0, 0
 				local why = "full"
 				-- นับจากเหตุการณ์ของเกมถ้ามี (ReplicatedStorage.Insight.CoinCollected) ไม่งั้นนับจากเหรียญที่หายไปจากแมพ
 				local evConn = nil
@@ -5754,7 +5855,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					local seen = setmetatable({}, {__mode = "k"})
 					while true do
 						if fastTok ~= my or not gui.Parent then why = "stop" break end
-						if collected() >= capN or xmasBagFull() then why = "full" break end
+						if collected() >= capN or (xmasBagFull() and failRun >= 1) then why = "full" break end
 						if touched >= capN + 20 then why = "limit" break end
 						local _, hum, root = myParts()
 						if not (root and hum and hum.Health > 0) then why = "dead" break end
@@ -5763,8 +5864,8 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 							continue
 						end
 						local best, bd = nil, math.huge
-						for _, c in ipairs(coinList()) do
-							if c.Parent and not seen[c] then
+						for _, c in ipairs(Shared.liveCoins(coinList())) do
+							if Shared.coinLive(c) and not seen[c] then
 								local d = (c.Position - root.Position).Magnitude
 								if d < bd then best, bd = c, d end
 							end
@@ -5778,8 +5879,15 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 							pcall(fti, root, best, 1)
 						end
 						touched = touched + 1
-						task.wait(warpDelay)
-						if not best.Parent or not best:IsDescendantOf(workspace) then goneN = goneN + 1 end
+						local tw = os.clock()
+						repeat -- ค้างที่เหรียญตลอดเวลาหน่วง แตะซ้ำทุก 0.12 วิจนกว่าเหรียญจะหาย
+							task.wait(math.min(0.12, warpDelay))
+							if fti and Shared.coinLive(best) then
+								pcall(fti, root, best, 0)
+								pcall(fti, root, best, 1)
+							end
+						until os.clock() - tw >= warpDelay
+						if not Shared.coinLive(best) then goneN = goneN + 1 failRun = 0 else failRun = failRun + 1 end
 						show()
 					end
 				end)
@@ -5866,6 +5974,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		local safeMode = true
 		local noclipOn = true
 		local flingOnFull = false
+		local coinKind = "All" -- ชนิดเหรียญที่จะเก็บ: All = ทุกเหรียญอีเวนท์ หรือชื่อ CoinID เช่น SnowToken
 		local flyOn, warpBusy = false, false
 		local flyTok, warpTok = 0, 0
 		local floatHeld = false
@@ -5878,6 +5987,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			if not (c:IsA("BasePart") and c.Name == CFG.COIN) then return false end
 			local id = c:GetAttribute("CoinID")
 			if type(id) ~= "string" then return false end
+			if coinKind ~= "All" and id ~= coinKind then return false end
 			return string.lower(id) ~= "coin"
 		end
 		-- cached 0.5 s: the status row, the farm loop and the AFK card all read this, so one scan serves all of them
@@ -5973,9 +6083,22 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		end
 
 		local setInfo = K.status("-", "-")
+		local setInfo2 = K.status("-", "-")
 		onSample(function()
+			local evName = tostring(workspace:GetAttribute("CurrentEvent") or "-")
+			local evYear = tostring(workspace:GetAttribute("CurrentEventYear") or "")
+			local up = startedAt and (os.clock() - startedAt) or 0
+			local rate = up > 20 and total() / (up / 60) or 0
+			setInfo2(
+				string.format("อีเวนท์ของเกม: %s %s  •  ความเร็วเก็บ %.1f เหรียญ/นาที  •  ชนิด: %s", evName, evYear, rate, coinKind),
+				string.format("Game event: %s %s  •  Rate %.1f coins/min  •  Type: %s", evName, evYear, rate, coinKind)
+			)
 			local mode = warpBusy and "วาร์ป" or (flyOn and "บิน" or "ว่าง")
 			local modeEn = warpBusy and "warp" or (flyOn and "fly" or "idle")
+			if flyOn and not warpBusy then
+				local stt = Shared.collState[col.state]
+				if stt then mode, modeEn = mode .. " (" .. stt[1] .. ")", modeEn .. " (" .. stt[2] .. ")" end
+			end
 			setInfo(
 				string.format("โหมด: %s  •  เก็บแล้ว %d  •  เหรียญที่เห็น %d  •  กระเป๋า: %s", mode, total(), #xmasList(), bagFull() and "เต็ม" or "ยังไม่เต็ม"),
 				string.format("Mode: %s  •  Collected %d  •  Coins visible %d  •  Bag: %s", modeEn, total(), #xmasList(), bagFull() and "full" or "not full")
@@ -6007,6 +6130,10 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 
 		-- ---------- ฟาร์ม ----------
 		K.section("// ฟาร์มเหรียญอีเวนท์", "// EVENT COIN FARM")
+		K.dropdown("ชนิดเหรียญที่จะเก็บ", "Coin type to collect", {"All / ทุกชนิด", "SnowToken", "Egg", "BeachBall", "Candy"}, "All / ทุกชนิด", function(v)
+			coinKind = (string.sub(v, 1, 3) == "All") and "All" or v
+			listAt = -100 -- สแกนรายการเหรียญใหม่ทันที
+		end)
 		flyToggle = K.toggle("บินเก็บเหรียญอีเวนท์อัตโนมัติ (ทะลุทุกอย่าง)", "Auto fly & collect event coins (noclip)", false, function(v)
 			flyOn = v
 			flyTok = flyTok + 1
@@ -6022,7 +6149,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				task.spawn(function() -- stops itself when the bag is full / the coin target is reached
 					while flyOn and flyTok == my and gui.Parent do
 						task.wait(0.4)
-						if bagFull() or (capN > 0 and col.count >= capN) then
+						if (bagFull() and col.fail >= 1) or (capN > 0 and col.count >= capN) then
 							if flyToggle then flyToggle.apply(false) end
 							toast("เก็บเหรียญอีเวนท์ครบแล้ว", "Event coins done")
 							if flingOnFull then fireFling() end
@@ -6054,7 +6181,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				if warpToggle then warpToggle.set(false) end
 				return
 			end
-			if #xmasList() == 0 then
+			if #Shared.liveCoins(xmasList()) == 0 then
 				toast("ไม่พบเหรียญอีเวนท์ในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No event coins in the map (wait for a round, or the event is not active)")
 				if warpToggle then warpToggle.set(false) end
 				return
@@ -6070,13 +6197,13 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			local my = warpTok
 			local home = root0.CFrame
 			task.spawn(function()
-				local touched, goneN = 0, 0
+				local touched, goneN, failRun = 0, 0, 0
 				local why = "empty"
 				pcall(function()
 					local seen = setmetatable({}, {__mode = "k"})
 					while true do
 						if warpTok ~= my or not gui.Parent then why = "stop" break end
-						if bagFull() or (capN > 0 and goneN >= capN) then why = "full" break end
+						if (bagFull() and failRun >= 1) or (capN > 0 and goneN >= capN) then why = "full" break end
 						if touched >= #xmasList() + goneN + 20 then why = "limit" break end
 						local _, hum, root = myParts()
 						if not (root and hum and hum.Health > 0) then why = "dead" break end
@@ -6085,8 +6212,8 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 							continue
 						end
 						local best, bd = nil, math.huge
-						for _, c in ipairs(xmasList()) do
-							if c.Parent and not seen[c] then
+						for _, c in ipairs(Shared.liveCoins(xmasList())) do
+							if Shared.coinLive(c) and not seen[c] then
 								local d = (c.Position - root.Position).Magnitude
 								if d < bd then best, bd = c, d end
 							end
@@ -6114,10 +6241,20 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 						touched = touched + 1
 						local d2 = warpDelay
 						if safeMode then d2 = warpDelay * (0.8 + math.random() * 0.6) end
-						task.wait(d2)
-						if not best.Parent or not best:IsDescendantOf(workspace) then
+						local tw = os.clock()
+						repeat -- ค้างที่เหรียญตลอดเวลาหน่วง แตะซ้ำทุก 0.12 วิจนกว่าเหรียญจะหาย
+							task.wait(math.min(0.12, d2))
+							if fti and Shared.coinLive(best) then
+								pcall(fti, root, best, 0)
+								pcall(fti, root, best, 1)
+							end
+						until os.clock() - tw >= d2
+						if not Shared.coinLive(best) then
 							goneN = goneN + 1
 							tokens = tokens + 1
+							failRun = 0
+						else
+							failRun = failRun + 1
 						end
 					end
 				end)
@@ -6153,6 +6290,34 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		K.slider("หยุดเมื่อเก็บครบกี่เหรียญ (0 = ดูจากกระเป๋าเต็มของเกม)", "Stop after N coins (0 = use the game's bag-full)", 0, 60, capN, function(v) local n = math.floor(v + 0.5) return n == 0 and "auto" or tostring(n) end, function(v) capN = math.floor(v + 0.5) end)
 		K.slider("หน่วงระหว่างเหรียญตอนวาร์ป (วินาที)", "Delay between coins when warping (s)", 0.2, 1.2, warpDelay, function(v) return string.format("%.2f s", v) end, function(v) warpDelay = v end)
 		K.toggle("เก็บเต็มแล้ว: ฟลิ้งฆาตกรออกแมพทันที", "When full: fling the murderer out of the map at once", false, function(v) flingOnFull = v end)
+		-- ฟาร์มวาร์ปอัตโนมัติทุกรอบ: เริ่มเองเมื่อแมพโหลดและมีเหรียญที่เก็บได้ รอบละครั้ง ลองใหม่ทุก 2 วินาทีถ้าเหรียญยังไม่ขึ้น
+		local autoRound, autoDelay = false, 4
+		local autoEdge, autoLast, autoRan, autoRetry = 0, false, false, 0
+		K.toggle("ฟาร์มวาร์ปอัตโนมัติทุกรอบ (เริ่มเองเมื่อแมพโหลด)", "Auto warp farm every round (starts when the map loads)", false, function(v)
+			autoRound = v
+			if v then autoRan = false end
+		end)
+		K.slider("หน่วงก่อนเริ่มฟาร์มหลังแมพโหลด (วินาที)", "Delay before farming after the map loads (s)", 0, 15, autoDelay, function(v) return string.format("%d s", math.floor(v + 0.5)) end, function(v) autoDelay = math.floor(v + 0.5) end)
+		task.spawn(function()
+			while gui.Parent do
+				pcall(function()
+					local act = roundActive()
+					if act and not autoLast then autoEdge = os.clock() end
+					if not act then autoRan = false end
+					autoLast = act
+					if autoRound and act and not autoRan and not warpBusy and isAlive(LocalPlayer)
+						and os.clock() - autoEdge >= autoDelay and os.clock() - autoRetry >= 2 then
+						autoRetry = os.clock()
+						if #Shared.liveCoins(xmasList()) > 0 then
+							if warpToggle then warpToggle.set(true) end
+							startWarp()
+							if warpBusy then autoRan = true end
+						end
+					end
+				end)
+				task.wait(0.5)
+			end
+		end)
 		K.buttons({
 			{"รีเซ็ตตัวนับ", "Reset counter", function()
 				col.resetCount()
