@@ -2781,20 +2781,10 @@ local function buildGames(Hub)
 	end
 
 	-- ===================== ตัวช่วยใหม่: ทะลุ + ลอยค้าง + ป้องกันโดนเตะ =====================
-	-- Float: ใช้ตอนฟาร์มลอย (ทะลุทุกอย่าง + ตัวลอยนิ่งไม่ตก) เรียก acquire/release เป็นคู่
+	-- Float: จัดการ noclip ระหว่างฟาร์ม เรียก acquire/release เป็นคู่
 	local Float = {n = 0, changed = setmetatable({}, {__mode = "k"})}
-	local function floatAttach()
-		local _, _, root = myParts()
-		if not root then return end
-		if Float.bv and Float.bv.Parent == root then return end
-		if Float.bv then pcall(function() Float.bv:Destroy() end) end
-		local bv = Instance.new("BodyVelocity")
-		bv.Name = "GUINO1_Hold"
-		bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-		bv.Velocity = Vector3.zero
-		bv.Parent = root
-		Float.bv = bv
-	end
+	-- Float only manages collision. Never attach a zero-velocity BodyVelocity:
+	-- it fights the collector's CFrame movement and can lock normal player controls.
 	local function floatStep()
 		local ch = LocalPlayer.Character
 		if not ch then return end
@@ -2804,20 +2794,27 @@ local function buildGames(Hub)
 				p.CanCollide = false
 			end
 		end
-		floatAttach()
 	end
 	function Float.acquire()
 		Float.n = Float.n + 1
 		if Float.n > 1 then return end
 		Float.conn = RunService.Stepped:Connect(function() pcall(floatStep) end)
-		pcall(floatAttach)
+		-- Remove a leftover actuator from an older script run, if one remains.
+		local _, _, root = myParts()
+		if root then
+			for _, obj in ipairs(root:GetChildren()) do
+				if obj.Name == "GUINO1_Hold" and obj:IsA("BodyVelocity") then
+					pcall(function() obj:Destroy() end)
+				end
+			end
+		end
 	end
 	function Float.release()
 		if Float.n <= 0 then return end
 		Float.n = Float.n - 1
 		if Float.n > 0 then return end
 		if Float.conn then Float.conn:Disconnect() Float.conn = nil end
-		if Float.bv then pcall(function() Float.bv:Destroy() end) Float.bv = nil end
+		-- No movement actuator is created; keep normal Humanoid controls available.
 		for p, oldCanCollide in pairs(Float.changed) do
 			if p.Parent then p.CanCollide = oldCanCollide end
 		end
@@ -5983,9 +5980,18 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			listAt = t
 			local out = {}
 			local cc = findCoinContainer()
-			if cc then
-				for _, c in ipairs(cc:GetDescendants()) do
-					if isXmasCoin(c) then out[#out + 1] = c end
+			-- Some map versions place Coin_Server outside CoinContainer.
+			-- Fall back to a Workspace scan only when the container cannot be found.
+			local pool = cc and cc:GetDescendants() or workspace:GetDescendants()
+			for _, c in ipairs(pool) do
+				if isXmasCoin(c) then out[#out + 1] = c end
+			end
+			-- A few maps keep the container object but parent the live coins elsewhere.
+			if #out == 0 and cc then
+				for _, c in ipairs(workspace:GetDescendants()) do
+					if c:IsA("BasePart") and c.Name == CFG.COIN and isXmasCoin(c) then
+						out[#out + 1] = c
+					end
 				end
 			end
 			listCache = out
