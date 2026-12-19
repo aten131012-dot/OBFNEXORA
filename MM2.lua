@@ -5551,15 +5551,29 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			local id = c:GetAttribute("CoinID")
 			return type(id) == "string" and string.lower(id) ~= "coin"
 		end
+		-- สแกนเหรียญ: ใช้โฟลเดอร์เหรียญถ้าเจอ ไม่เจอก็ค้นทั้ง workspace หาชิ้นส่วนชื่อ Coin_Server (เหมือนฟาร์มของแท็บ General)
+		-- โหมดอีเวนท์: เอาเฉพาะที่ CoinID ไม่ใช่ "Coin" ถ้าไม่มีเหรียญไหนมี CoinID เลย (แยกไม่ออก) จะใช้เหรียญทั้งหมดแทน และบอกในสถานะ
+		local scanInfo = {container = false, total = 0, event = 0, tagged = 0, usedAll = false}
 		local function coinList()
-			local out = {}
+			local all, events, tagged = {}, {}, 0
 			local cc = findCoinContainer()
-			if cc then
-				for _, c in ipairs(cc:GetDescendants()) do
-					if c.Name == CFG.COIN and c:IsA("BasePart") and (not xmasOnly or isEventCoin(c)) then out[#out + 1] = c end
+			local pool = cc and cc:GetDescendants() or workspace:GetDescendants()
+			for _, c in ipairs(pool) do
+				if c.Name == CFG.COIN and c:IsA("BasePart") then
+					all[#all + 1] = c
+					if type(c:GetAttribute("CoinID")) == "string" then
+						tagged = tagged + 1
+						if isEventCoin(c) then events[#events + 1] = c end
+					end
 				end
 			end
-			return out
+			scanInfo.container, scanInfo.total, scanInfo.event, scanInfo.tagged = cc ~= nil, #all, #events, tagged
+			if xmasOnly and tagged > 0 then
+				scanInfo.usedAll = false
+				return events
+			end
+			scanInfo.usedAll = true
+			return all
 		end
 		-- กระเป๋าเหรียญอีเวนท์เต็ม (อ่านจากหน้าจอกระเป๋าของเกมที่แท็บอีเวนท์เตรียมไว้ให้ ยังไม่ได้ยืนยันในรอบจริง)
 		local function xmasBagFull()
@@ -5575,9 +5589,10 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				setInfo(fastInfo[1], fastInfo[2])
 				return
 			end
+			local tgt = col.seen()
 			setInfo(
-				string.format("ไปถึงเหรียญแล้ว %d  •  เหรียญที่เห็นตอนนี้ %d", col.count, col.seen()),
-				string.format("Reached %d coins  •  Coins visible now %d", col.count, col.seen())
+				string.format("ไปถึงเหรียญแล้ว %d  •  เป้าหมายตอนนี้ %d  •  Coin_Server ทั้งหมด %d (อีเวนท์ %d)%s", col.count, tgt, scanInfo.total, scanInfo.event, scanInfo.usedAll and scanInfo.total > 0 and "  •  แยกอีเวนท์ไม่ได้ ใช้ทั้งหมด" or ""),
+				string.format("Reached %d coins  •  Targets now %d  •  Coin_Server total %d (event %d)%s", col.count, tgt, scanInfo.total, scanInfo.event, scanInfo.usedAll and scanInfo.total > 0 and "  •  cannot tell event coins apart, using all" or "")
 			)
 		end)
 
@@ -5621,6 +5636,9 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				end
 				holdOn()
 				col.start()
+				if #coinList() == 0 then
+					toast("ไม่พบเหรียญเป้าหมายในแมพ (ดูตัวเลขในแถบสถานะ หรือกดคัดลอกรายงานเหรียญ)", "No target coins found (see the status row, or copy the coin report)")
+				end
 				local my = floatTok
 				task.spawn(function() -- ปิดเองเมื่อกระเป๋าอีเวนท์เต็ม
 					while floatFarmOn and floatTok == my and gui.Parent do
@@ -5648,6 +5666,35 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		K.slider("ความเร็วเคลื่อนที่ (studs/วินาที)", "Move speed (studs/s)", 10, 120, speed, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) speed = v end)
 		K.buttons({
 			{"รีเซ็ตตัวนับ", "Reset counter", function() col.resetCount() fastInfo = nil end},
+			{"คัดลอกรายงานเหรียญ", "Copy coin report", function()
+				local L = {}
+				local list = coinList()
+				local cc = findCoinContainer()
+				L[#L + 1] = "container: " .. (cc and cc:GetFullName() or "NOT FOUND (searched workspace for Coin_Server instead)")
+				L[#L + 1] = string.format("Coin_Server total=%d, with CoinID=%d, event=%d, targets=%d, xmasOnly=%s, usedAll=%s", scanInfo.total, scanInfo.tagged, scanInfo.event, #list, tostring(xmasOnly), tostring(scanInfo.usedAll))
+				local _, hum, root = myParts()
+				L[#L + 1] = string.format("me: root=%s hum=%s state=%s platformStand=%s | Float.n=%d bv=%s | collector on=%s count=%d | farmHold=%s",
+					tostring(root ~= nil), tostring(hum ~= nil), hum and tostring(hum:GetState()) or "-", hum and tostring(hum.PlatformStand) or "-",
+					Float.n, tostring(Float.bv ~= nil and Float.bv.Parent ~= nil), tostring(col.on), col.count, tostring(Shared.farmHold ~= nil and Shared.farmHold()))
+				if cc then
+					local kinds, names = {}, {}
+					for _, d in ipairs(cc:GetDescendants()) do
+						kinds[d.ClassName] = (kinds[d.ClassName] or 0) + 1
+						if #names < 6 then names[#names + 1] = d.Name .. "<" .. d.ClassName .. ">" end
+					end
+					local ks = {}
+					for k, n in pairs(kinds) do ks[#ks + 1] = k .. "=" .. n end
+					L[#L + 1] = "container descendants: " .. table.concat(ks, ", ") .. " | first: " .. table.concat(names, ", ")
+				end
+				for i = 1, math.min(#list, 6) do
+					local c = list[i]
+					local at = {}
+					for k, v in pairs(c:GetAttributes()) do at[#at + 1] = k .. "=" .. tostring(v) end
+					L[#L + 1] = string.format("coin%d: %s pos=(%.0f,%.0f,%.0f) CanTouch=%s touchInterest=%s anchored=%s attrs={%s}", i, c:GetFullName(),
+						c.Position.X, c.Position.Y, c.Position.Z, tostring(c.CanTouch), tostring(c:FindFirstChildOfClass("TouchTransmitter") ~= nil), tostring(c.Anchored), table.concat(at, ", "))
+				end
+				copyToast(table.concat(L, "\n"), "คัดลอกรายงานเหรียญแล้ว ส่งมาให้ดูได้", "Coin report copied")
+			end},
 		})
 
 		-- ---------- ฟาร์มเร็ว: วาร์ปเก็บเหรียญจนครบแล้วหยุด ----------
