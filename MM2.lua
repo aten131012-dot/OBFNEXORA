@@ -2849,7 +2849,22 @@ local function buildGames(Hub)
 		end
 		return "เปิดอยู่แต่ตัวรันไม่รองรับ hookmetamethod: ได้แค่กัน AFK + กันตกนอกแมพ", "On, but this executor lacks hookmetamethod: only anti-AFK + anti-void"
 	end
+	-- เซิร์ฟเวอร์เตะเองกันไม่ได้ จึงเก็บข้อความที่เกมแสดงไว้ดูเหตุผล และมีตัวเลือกเข้าเซิร์ฟใหม่อัตโนมัติ
+	Guard.rejoin = false
+	Guard.lastMsg = ""
+	pcall(function()
+		Guard.errConn = game:GetService("GuiService").ErrorMessageChanged:Connect(function(msg)
+			if type(msg) ~= "string" or msg == "" then return end
+			Guard.lastMsg = msg
+			if Guard.on and Guard.rejoin then
+				task.delay(1.5, function()
+					pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+				end)
+			end
+		end)
+	end)
 	onCleanup(function()
+		if Guard.errConn then Guard.errConn:Disconnect() Guard.errConn = nil end
 		Guard.setOn(false)
 		while Float.n > 0 do Float.release() end
 	end)
@@ -5740,7 +5755,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 	-- how the game shows that icon was NOT confirmed in a live round, so the coin-count slider is a second way to stop.
 	local function buildXmas()
 		local K = makeKit(Pages.xmas)
-		local speed = 60		  -- fly speed (studs/s)
+		local speed = 28		  -- fly speed (studs/s); low-profile mode caps it at 32 (60 studs/s was far above walking speed)
 		local capN = 0			-- 0 = rely on the game's "bag full"; >0 = stop after this many coins
 		local warpDelay = 0.45
 		local safeMode = true
@@ -5825,7 +5840,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			return fullVal
 		end
 
-		local col = makeCollector(xmasList, function() return speed end, 1.0)
+		local col = makeCollector(xmasList, function() return safeMode and math.min(speed, 32) or speed end, 1.0)
 		col.gate = function() return Shared.farmHold ~= nil and Shared.farmHold() end -- safe farm: murderer close, wait in place
 
 		local function holdOn()
@@ -5874,6 +5889,13 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			refreshGuard()
 		end)
 		refreshGuard()
+		K.toggle("เข้าเซิร์ฟใหม่อัตโนมัติเมื่อโดนเตะ", "Auto rejoin when kicked", false, function(v) Guard.rejoin = v end)
+		K.buttons({
+			{"ดูเหตุผลที่โดนเตะล่าสุด", "Show the last kick reason", function()
+				local m = Guard.lastMsg
+				if m == "" then toast("ยังไม่มีข้อความจากเกม", "No message from the game yet") else toast(m, m) end
+			end},
+		})
 		K.toggle("โหมดลดความผิดปกติ (หน่วงสุ่ม + หยุดรอเมื่อฆาตกรใกล้)", "Low-profile mode (random delays + hold when the murderer is near)", true, function(v) safeMode = v end)
 		K.status("โหมดนี้แค่ทำให้การเก็บดูไม่สม่ำเสมอเหมือนคนเล่น ไม่ได้ทำให้มองไม่เห็นหรือรับประกันว่าไม่ถูกตรวจจับ", "This only makes the collecting less regular, like a player. It does not hide you and nothing here guarantees you are not detected", 48)
 
@@ -5907,7 +5929,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				if not warpBusy then holdOff() end
 			end
 		end)
-		K.slider("ความเร็วบินเก็บ (studs/วินาที)", "Fly speed (studs/s)", 10, 200, speed, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) speed = v end)
+		K.slider("ความเร็วบินเก็บ (studs/วินาที) โหมดลดความผิดปกติจำกัดไม่เกิน 32", "Fly speed (studs/s), low-profile mode caps it at 32", 10, 100, speed, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) speed = v end)
 		K.toggle("ทะลุทุกอย่างตอนเก็บ", "Noclip while collecting", true, function(v)
 			noclipOn = v
 			if not v then
@@ -5966,6 +5988,17 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 						if not best then why = "empty" break end
 						seen[best] = true
 						if safeMode then task.wait(0.05 + math.random() * 0.2) end
+						if safeMode then -- hops of at most 35 studs with a short pause, not one jump across the map
+							for _ = 1, 14 do
+								local _, h3, r3 = myParts()
+								if not (r3 and h3 and h3.Health > 0) or warpTok ~= my then break end
+								local off = best.Position - r3.Position
+								if off.Magnitude <= 35 then break end
+								r3.AssemblyLinearVelocity = Vector3.zero
+								r3.CFrame = CFrame.new(r3.Position + off.Unit * 35)
+								task.wait(0.06)
+							end
+						end
 						root.AssemblyLinearVelocity = Vector3.zero
 						root.CFrame = CFrame.new(best.Position)
 						if fti then
