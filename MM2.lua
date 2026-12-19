@@ -4586,6 +4586,33 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			setRole('บทบาทของฉัน: <font color="' .. c .. '">' .. ROLE_NAME[r][1] .. "</font>", 'My role: <font color="' .. c .. '">' .. ROLE_NAME[r][2] .. "</font>")
 		end)
 
+		-- ฆ่าทุกคน: วาร์ปไปหลังเป้าทีละคนแล้วแทง จบแล้วกลับจุดเดิม (ปุ่มธรรมดากับปุ่มลอยใช้ฟังก์ชันเดียวกัน)
+		local function killAll()
+			if busy then toast("กำลังทำงานอยู่", "Already running") return end
+			local _, hum, root = myParts()
+			if not (hum and root) or hum.Health <= 0 then return end
+			if not equipTool(CFG.KNIFE_TOOL) then toast("ไม่มีมีดในตัว (ต้องเป็นฆาตกร)", "No knife (you must be the murderer)") return end
+			busy = true
+			local home = root.CFrame
+			task.spawn(function()
+				pcall(function()
+					task.wait(0.25)
+					for _, p in ipairs(others()) do
+						if not gui.Parent then break end
+						local vr = playerRoot(p)
+						if vr then
+							warpCF(vr.CFrame * CFrame.new(0, 0, 2))
+							task.wait(0.1)
+							stab(p)
+							task.wait(0.2)
+						end
+					end
+				end)
+				warpCF(home)
+				busy = false
+			end)
+		end
+
 		K.section("// ฆาตกร", "// MURDERER")
 		K.buttons({
 			{"ถือมีด", "Equip knife", function()
@@ -4621,32 +4648,20 @@ Shared.pull = pullGun -- hotkey (see Imported)
 					end)
 				end
 			end},
-			{"ฆ่าทุกคน", "Kill all", function()
-				if busy then toast("กำลังทำงานอยู่", "Already running") return end
-				local _, hum, root = myParts()
-				if not (hum and root) or hum.Health <= 0 then return end
-				if not equipTool(CFG.KNIFE_TOOL) then toast("ไม่มีมีดในตัว (ต้องเป็นฆาตกร)", "No knife (you must be the murderer)") return end
-				busy = true
-				local home = root.CFrame
-				task.spawn(function()
-					pcall(function()
-						task.wait(0.25)
-						for _, p in ipairs(others()) do
-							if not gui.Parent then break end
-							local vr = playerRoot(p)
-							if vr then
-								warpCF(vr.CFrame * CFrame.new(0, 0, 2))
-								task.wait(0.1)
-								stab(p)
-								task.wait(0.2)
-							end
-						end
-					end)
-					warpCF(home)
-					busy = false
-				end)
-			end},
+			{"ฆ่าทุกคน", "Kill all", function() killAll() end},
 		})
+
+		-- ปุ่มลอย "ฆ่าทุกคน" (ลากย้ายได้) วางซ้ายของปุ่มปามีด
+		local kgui = nil
+		local function setKillAllBtn(v)
+			if kgui then kgui:Destroy() kgui = nil end
+			if not v then return end
+			kgui = new("ScreenGui", {Name = "GUINO1_KILLALLBTN", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 50, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, nil)
+			local okK = pcall(function() kgui.Parent = gethui() end)
+			if not okK or not kgui.Parent then kgui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+			mkFloatBtn(kgui, -90, "Murderer", function() killAll() end, "KILL ALL")
+		end
+		K.toggle("ปุ่มลอย: ฆ่าทุกคน (ลากย้ายได้)", "Floating button: Kill all (draggable)", false, setKillAllBtn)
 
 		-- ---------- ปามีดใส่คนใกล้สุด + ปุ่มลอย ----------
 		-- ปามีดเรียก RemoteEvent ชื่อ "Throw" ใต้มีด (ถ้าไม่มีจะใช้ Activate แทน)
@@ -4779,6 +4794,7 @@ Shared.pull = pullGun -- hotkey (see Imported)
 		onCleanup(function()
 			autoPierceTok = autoPierceTok + 1
 			if fgui then fgui:Destroy() fgui = nil end
+			if kgui then kgui:Destroy() kgui = nil end
 		end)
 	end
 
@@ -5526,16 +5542,28 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		local floatFarmOn = false
 		local fastTok = 0
 		local fastBusy = false
+		local floatTok = 0
+		local floatToggle = nil
 
+		-- เหรียญอีเวนท์ (คริสต์มาส) = Coin_Server ที่ CoinID ไม่ใช่ "Coin" (SnowToken / Egg / BeachBall / Candy)
+		local xmasOnly = true -- แท็บนี้ฟาร์มอีเวนท์อย่างเดียว (เหรียญปกติอยู่อีกหมวด) ไม่มีสวิตช์สลับ
+		local function isEventCoin(c)
+			local id = c:GetAttribute("CoinID")
+			return type(id) == "string" and string.lower(id) ~= "coin"
+		end
 		local function coinList()
 			local out = {}
 			local cc = findCoinContainer()
 			if cc then
 				for _, c in ipairs(cc:GetDescendants()) do
-					if c.Name == CFG.COIN and c:IsA("BasePart") then out[#out + 1] = c end
+					if c.Name == CFG.COIN and c:IsA("BasePart") and (not xmasOnly or isEventCoin(c)) then out[#out + 1] = c end
 				end
 			end
 			return out
+		end
+		-- กระเป๋าเหรียญอีเวนท์เต็ม (อ่านจากหน้าจอกระเป๋าของเกมที่แท็บอีเวนท์เตรียมไว้ให้ ยังไม่ได้ยืนยันในรอบจริง)
+		local function xmasBagFull()
+			return xmasOnly and Shared.xmasBagFull ~= nil and Shared.xmasBagFull() == true
 		end
 		local col = makeCollector(coinList, function() return speed end, 1.0)
 		col.gate = function() return Shared.farmHold ~= nil and Shared.farmHold() end -- set by buildExtras (safe farm)
@@ -5581,9 +5609,10 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		refreshGuard()
 
 		-- ---------- ฟาร์มลอยเก็บเหรียญ ----------
-		K.section("// ฟาร์มเหรียญ (ลอยไปเก็บ ทะลุทุกอย่าง)", "// COIN FARM (float to coins, noclip)")
-		K.toggle("ฟาร์มเหรียญอัตโนมัติ", "Auto coin farm", false, function(v)
+		K.section("// ฟาร์มเหรียญอีเวนท์ (ลอยไปเก็บ ทะลุทุกอย่าง)", "// EVENT COIN FARM (float to coins, noclip)")
+		floatToggle = K.toggle("ฟาร์มเหรียญอัตโนมัติ (ลอย)", "Auto coin farm (float)", false, function(v)
 			floatFarmOn = v
+			floatTok = floatTok + 1
 			Guard.farm = v or fastBusy
 			if v then
 				fastInfo = nil
@@ -5592,6 +5621,17 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				end
 				holdOn()
 				col.start()
+				local my = floatTok
+				task.spawn(function() -- ปิดเองเมื่อกระเป๋าอีเวนท์เต็ม
+					while floatFarmOn and floatTok == my and gui.Parent do
+						task.wait(0.4)
+						if xmasBagFull() then
+							if floatToggle then floatToggle.apply(false) end
+							toast("เก็บเหรียญคริสต์มาสเต็มกระเป๋าแล้ว", "Christmas coin bag is full")
+							break
+						end
+					end
+				end)
 			else
 				col.stop()
 				if not fastBusy then holdOff() end
@@ -5611,7 +5651,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		})
 
 		-- ---------- ฟาร์มเร็ว: วาร์ปเก็บเหรียญจนครบแล้วหยุด ----------
-		K.section("// ฟาร์มเร็ว (วาร์ปเก็บจนครบ)", "// FAST FARM (warp until full)")
+		K.section("// ฟาร์มเร็วเหรียญอีเวนท์ (วาร์ปเก็บจนครบ)", "// EVENT FAST FARM (warp until full)")
 		K.slider("จำนวนเหรียญที่จะเก็บ", "Coins to collect", 5, 60, capN, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) capN = math.floor(v + 0.5) end)
 		K.slider("หน่วงระหว่างเหรียญ (วินาที)", "Delay between coins (s)", 0.2, 1.2, warpDelay, function(v) return string.format("%.2f s", v) end, function(v) warpDelay = v end)
 
@@ -5627,7 +5667,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				return
 			end
 			if #coinList() == 0 then
-				toast("ยังไม่มีเหรียญในแมพ (รอรอบเริ่มก่อน)", "No coins in the map yet (wait for a round)")
+				toast("ไม่พบเหรียญอีเวนท์ในแมพ (รอรอบเริ่ม หรืออีเวนท์ยังไม่เปิด)", "No event coins in the map (wait for a round, or the event is not active)")
 				if fastToggle then fastToggle.set(false) end
 				return
 			end
@@ -5667,7 +5707,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 					local seen = setmetatable({}, {__mode = "k"})
 					while true do
 						if fastTok ~= my or not gui.Parent then why = "stop" break end
-						if collected() >= capN then why = "full" break end
+						if collected() >= capN or xmasBagFull() then why = "full" break end
 						if touched >= capN + 20 then why = "limit" break end
 						local _, hum, root = myParts()
 						if not (root and hum and hum.Health > 0) then why = "dead" break end
@@ -5740,12 +5780,30 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		K.status("เปิดแล้วจะโชว์ว่าเก็บได้กี่เหรียญ ถ้าความจุกระเป๋าไม่ใช่ 40 ให้ปรับสไลเดอร์ เก็บครบแล้วสวิตช์ปิดเอง และพากลับจุดเดิม", "Shows how many coins were collected. If your bag is not 40, adjust the slider. When full it switches off and returns you to the start point", 48)
 		K.status("ต้องมีรอบเล่นที่แมพโหลดแล้ว (หาเหรียญจากโฟลเดอร์ " .. CFG.COIN_CONTAINER .. ")", "Needs a round with a loaded map (coins are read from the " .. CFG.COIN_CONTAINER .. " folder)", 34)
 
+		-- ปุ่มลอยฟาร์ม (ลากย้ายได้): กดทีเดียววาร์ปเก็บจนเต็มแล้วหยุดเอง กดซ้ำระหว่างเก็บ = หยุด
+		local fbGui = nil
+		local function setFarmBtn(v)
+			if fbGui then fbGui:Destroy() fbGui = nil end
+			if not v then return end
+			fbGui = new("ScreenGui", {Name = "GUINO1_FARMBTN", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 50, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, nil)
+			local okF = pcall(function() fbGui.Parent = gethui() end)
+			if not okF or not fbGui.Parent then fbGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+			mkFloatBtn(fbGui, -14, "Farm", function()
+				if not fastToggle then return end
+				fastToggle.set(not fastBusy)
+				if fastBusy then stopFast() else startFast() end
+			end, "FARM", nil, 0.64)
+		end
+		K.toggle("ปุ่มลอย: ฟาร์มวาร์ป (กดเริ่ม / กดซ้ำหยุด)", "Floating button: warp farm (tap to start / tap again to stop)", false, setFarmBtn)
+
 		onCleanup(function()
 			fastTok = fastTok + 1
+			floatTok = floatTok + 1
 			Guard.farm = false
 			Shared.farmApi = nil
 			col.stop()
 			holdOff()
+			if fbGui then fbGui:Destroy() fbGui = nil end
 		end)
 	end
 
@@ -5840,6 +5898,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 			return fullVal
 		end
 
+		Shared.xmasBagFull = function() return bagFull() end -- read by the Farm tab (Christmas-only mode)
 		local col = makeCollector(xmasList, function() return safeMode and math.min(speed, 32) or speed end, 1.0)
 		col.gate = function() return Shared.farmHold ~= nil and Shared.farmHold() end -- safe farm: murderer close, wait in place
 
@@ -6128,6 +6187,7 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		end)
 
 		onCleanup(function()
+			Shared.xmasBagFull = nil
 			flyTok = flyTok + 1
 			warpTok = warpTok + 1
 			Guard.farm = false
