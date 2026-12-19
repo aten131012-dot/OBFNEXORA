@@ -5474,6 +5474,7 @@ Shared.pull = pullGun -- hotkey (see Imported)
 		local GUN_CD_FALLBACK = 2.5 -- ปรับได้ที่สไลเดอร์ "คูลดาวน์ปืน"
 		local useGameCd = true
 		local gunReadyAt, lastSentAt = 0, 0
+		local rapidFire = true -- ยิงรัว: ไม่รอคูลดาวน์ฝั่งเรา (ยิงซ้ำได้ทันที) / true = do not wait for our own cooldown between shots
 		local shooting = false
 		local function cdName(n)
 			n = string.lower(n)
@@ -5527,7 +5528,7 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			local _, myHum, myRoot = myParts()
 			if not (myHum and myRoot) or myHum.Health <= 0 then return false end
 			-- ปุ่มกดเอง (silent = false) ยิงทุกครั้งที่กด / ออโต้และกดค้างข้ามนัดที่ยังคูลดาวน์
-			if silent and os.clock() < gunReadyAt then return false end
+			if silent and not rapidFire and os.clock() < gunReadyAt then return false end
 			local _, heldBefore = getTool(CFG.GUN_TOOL)
 			if not equipTool(CFG.GUN_TOOL) then
 				if not silent then toast("ไม่มีปืนในตัว", "No gun in inventory") end
@@ -5659,18 +5660,23 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 				end
 			end)
 		end)
-		K.slider("หน่วงเวลายิงอัตโนมัติ (วินาที)", "Auto shoot delay (s)", 0.1, 2, autoDelay, function(v) return string.format("%.2f s", v) end, function(v) autoDelay = v end)
+		K.slider("หน่วงเวลายิงอัตโนมัติ (วินาที)", "Auto shoot delay (s)", 0.02, 2, autoDelay, function(v) return string.format("%.2f s", v) end, function(v) autoDelay = v end)
 		K.slider("ระยะยิงสูงสุด (0 = ไม่จำกัด)", "Auto shoot max range (0 = unlimited)", 0, 300, 0, function(v) return string.format("%d", math.floor(v + 0.5)) end, function(v) autoRange = math.floor(v + 0.5) end)
 		K.toggle("เช็กเส้นสายตา (ไม่ยิงทะลุกำแพง)", "Line-of-sight check (no shooting through walls)", false, function(v) autoLos = v end)
 		K.slider("ความแรงการเล็งนำเป้า (เท่าของปิง 0 = ไม่นำ)", "Gun lead strength (x ping, 0 = none)", 0, 2, 1, function(v) return string.format("x%.2f", v) end, function(v) Aim.gun.lead = v end)
 
 		K.section("// ตั้งค่าปืน (เหมือนของมีด)", "// GUN SETTINGS (same as the knife)")
-		K.slider("คูลดาวน์ปืน (วินาที) ให้เท่าปืนจริง", "Gun cooldown (s) - match the real gun", 0.5, 6, GUN_CD_FALLBACK, function(v) return string.format("%.1f s", v) end, function(v) GUN_CD_FALLBACK = v end)
+		K.slider("คูลดาวน์ปืน (วินาที) ให้เท่าปืนจริง", "Gun cooldown (s) - match the real gun", 0, 6, GUN_CD_FALLBACK, function(v) return string.format("%.1f s", v) end, function(v) GUN_CD_FALLBACK = v end)
 		K.toggle("ใช้คูลดาวน์ที่อ่านจากปืนในเกม (ถ้าเกมมีให้)", "Use the cooldown read from the game's gun (if it has one)", true, function(v) useGameCd = v end)
 		K.slider("ชดเชยดีเลย์เพิ่ม (มิลลิวินาที)", "Extra latency compensation (ms)", 0, 300, Aim.gun.extra * 1000, function(v) return string.format("%.0f ms", v) end, function(v) Aim.gun.extra = v / 1000 end)
 		K.slider("เวลานำเป้าสูงสุด (วินาที)", "Max lead time (s)", 0.1, 0.8, Aim.gun.maxT, function(v) return string.format("%.2f s", v) end, function(v) Aim.gun.maxT = v end)
 		K.dropdown("จุดเล็ง (ลำตัวโดนง่ายกว่าหัวตอนเป้าขยับ)", "Aim point (torso is easier to hit on moving targets)", {"Torso", "Head"}, "Torso", function(n) Aim.gun.part = n end)
 		K.toggle("เลือกคนที่ไม่มีกำแพงบังก่อน", "Prefer targets with a clear line", false, function(v) Aim.gun.losFirst = v end)
+		K.toggle("ยิงรัว (ไม่รอรีโหลดฝั่งเรา ยิงซ้ำได้ทันที)", "Rapid fire (do not wait for our own reload between shots)", true, function(v) rapidFire = v end)
+		K.slider("ความถี่ยิงรัวตอนกดค้าง/ออโต้ (วินาที)", "Rapid fire gap while holding (s)", 0.02, 1, SHOT_GAP, function(v) return string.format("%.2f s", v) end, function(v) SHOT_GAP = v end)
+		K.toggle("ยิงเฉพาะฆาตกร", "Target the murderer only", onlyMurder, function(v) onlyMurder = v end)
+		K.toggle("กันยิงโดนผู้บริสุทธิ์ (ยิงเฉพาะฆาตกรและไม่ยิงถ้ามีคนบังเส้นกระสุน)", "Innocent guard (murderer only, no shot if an innocent is in the line)", safeShoot, function(v) safeShoot = v end)
+		K.toggle("เล็งเงียบ (ไม่หันตัวละคร)", "Silent aim (do not turn the character)", silentAim, function(v) silentAim = v end)
 
 		-- sheriff mode (full set): when a gun is on the ground and we hold no weapon, grab it; once we have it, shoot the murderer
 		-- (uses the auto shoot delay / range / wall check above). Does nothing for the murderer (knife in hand).
