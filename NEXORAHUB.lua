@@ -42,7 +42,8 @@ local Scripts = {
     [112090289664622] = "https://raw.githubusercontent.com/aten131012-dot/OBFNEXORA/refs/heads/main/suwana.lua",
     [113882854711551] = "https://raw.githubusercontent.com/aten131012-dot/OBFNEXORA/refs/heads/main/MM2.lua",
     [6961824067] = "https://raw.githubusercontent.com/aten131012-dot/OBFNEXORA/refs/heads/main/Fling_Things_and_People.lua",
-
+    [82610847982078] = "https://raw.githubusercontent.com/aten131012-dot/OBFNEXORA/refs/heads/main/the_pran.lua",
+    
 }
 
 local LANG    = "TH"
