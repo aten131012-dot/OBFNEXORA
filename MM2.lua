@@ -4978,29 +4978,19 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			return r, p
 		end
 
-		-- ยิงทะลุกำแพง เหมือนโหมด Wallbang ในไฟล์ Murder_Mystery_2 ทุกอย่าง: นำเป้า velocity*0.08 + ชดเชยตอนกระโดด
-		-- ส่งไปที่รีโมท Shoot ของปืน 3 จุด (ตรงกลาง / +1 / -1 แกน Y) โดยตั้งจุดยิงไว้ข้างหลังเป้า 3 สตั๊ด
-		-- (ผลจริงขึ้นกับเซิร์ฟเวอร์ ยังไม่ได้ทดสอบกับเกมจริง) ไม่เจอรีโมท Shoot จะใช้ตัวยิงเดิมแต่ย้ายจุดยิงไปข้างเป้า
-		local function wallbangFire(tool, tr)
-			local vel = tr.AssemblyLinearVelocity
-			local jump = (vel.Y > 1) and Vector3.new(0, math.abs(vel.Y) * 0.1, 0) or Vector3.zero
-			local base = tr.Position + vel * 0.08 + jump
-			local back = -tr.CFrame.LookVector * 3
+		-- ยิงปกติ: จุดยิงคือตัวเรา ปลายทางคือฆาตกร (กำแพงบังก็ชนกำแพง)
+		-- รูปแบบ (CFrame จุดยิง, CFrame เป้า) ยังไม่ได้ทดสอบกับเกมจริง
+		local function normalFire(tool, origin, aim)
 			local remote = Aim.findRemote(tool, {"Shoot"})
 			if remote then
-				local ok = false
-				for _, pos in ipairs({base, base + Vector3.new(0, 1, 0), base - Vector3.new(0, 1, 0)}) do
-					local a1, a2 = CFrame.new(pos + back, pos), CFrame.new(pos)
-					if remote:IsA("RemoteEvent") then
-						if pcall(function() remote:FireServer(a1, a2) end) then ok = true end
-					else
-						task.spawn(function() pcall(function() remote:InvokeServer(a1, a2) end) end)
-						ok = true
-					end
+				local a1, a2 = CFrame.new(origin, aim), CFrame.new(aim)
+				if remote:IsA("RemoteEvent") then
+					return (pcall(function() remote:FireServer(a1, a2) end))
 				end
-				return ok
+				task.spawn(function() pcall(function() remote:InvokeServer(a1, a2) end) end)
+				return true
 			end
-			return (Aim.fire(tool, "gun", base + back, base))
+			return (Aim.fire(tool, "gun", origin, aim))
 		end
 
 		-- ยิงทันที: กดแล้วส่งคำสั่งยิงเลย ไม่รอเซิร์ฟเวอร์ตอบ ไม่ลองซ้ำ ไม่วาร์ป
@@ -5043,12 +5033,15 @@ Shared.pull = pullGun -- hotkey (see Imported)
 			local lead, base = Aim.gunLead(tr, tp)
 			local aim = silentAim and lead or base
 			-- กันยิงโดนคนดี (เช็กในเครื่อง ไม่รอเซิร์ฟเวอร์) กำแพงไม่เช็ก: ชนกำแพงก็ชนไป
-			-- ยิงทะลุอย่างเดียว: จุดยิงอยู่ข้างเป้า คนที่ยืนระหว่างเรากับเป้าไม่เกี่ยว เลยไม่ต้องเช็กคนดีขวาง
+			if Aim.blockedByInnocent(origin, aim, tp) then
+				if not silent then toast("มีคนดีขวางอยู่ ยังไม่ยิง", "An innocent is in the way") end
+				return false
+			end
 			if not silentAim then
 				pcall(function() myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(aim.X, myRoot.Position.Y, aim.Z)) end)
 			end
 			local sentAt = os.clock()
-			local sent = wallbangFire(tool, tr)
+			local sent = normalFire(tool, origin, aim)
 			if not sent then -- ส่งคำสั่งไม่ออกเลย: สลับวิธีให้นัดหน้า
 				Shared.gunMethod = (Shared.gunMethod or 1) + 1
 				if not silent then toast("ส่งคำสั่งยิงไม่ออก ลองใหม่อีกครั้ง", "Could not send the shot; try again") end
@@ -5101,24 +5094,40 @@ Shared.pull = pullGun -- hotkey (see Imported)
 
 Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 
-		-- ---------- ดึงฆาตกรมาหน้าเราแล้วยิง ----------
+		-- ---------- วาร์ปไปข้างหลังฆาตกรแล้วยิง ----------
+		-- ดึงตัวคนอื่นมาหาเราจากฝั่งเครื่องเราไม่ได้ (เซิร์ฟเวอร์ไม่เห็น) จึงย้ายตัวเราไปหาแทน แล้วกลับจุดเดิม
+		local warpShooting = false
 		local function pullMurderer()
-			local _, _, myRoot = myParts()
-			if not myRoot then return end
-			equipTool(CFG.GUN_TOOL)
+			if warpShooting then return end
+			local _, hum, myRoot = myParts()
+			if not (hum and myRoot) or hum.Health <= 0 then return end
+			if os.clock() < gunReadyAt then
+				toast("ปืนยังคูลดาวน์", "Gun is cooling down")
+				return
+			end
+			if not equipTool(CFG.GUN_TOOL) then
+				toast("ไม่มีปืนในตัว", "No gun in inventory")
+				return
+			end
 			local mp = findRolePlayer("murder")
 			local er = mp and playerRoot(mp)
 			if not er then
 				toast("ไม่เจอฆาตกร", "Murderer not found")
 				return
 			end
-			task.spawn(function()
-				for i = 1, 18 do
-					if er.Parent and myRoot.Parent then er.CFrame = myRoot.CFrame * CFrame.new(0, 0, -3) end
-					if i % 4 == 0 then pcall(shootNearest, true) end
-					task.wait(0.03)
-				end
+			warpShooting = true
+			local home = myRoot.CFrame
+			pcall(function()
+				local ping = 0
+				pcall(function() ping = LocalPlayer:GetNetworkPing() end)
+				local spot = (er.CFrame * CFrame.new(0, 0, 6)).Position
+				warpCF(CFrame.lookAt(spot, er.Position))
+				task.wait(math.clamp(ping * 2 + 0.1, 0.15, 0.5)) -- รอให้เซิร์ฟเวอร์เห็นตำแหน่งใหม่
+				shootNearest(false)
+				task.wait(math.clamp(ping + 0.1, 0.1, 0.4))
 			end)
+			warpCF(home)
+			warpShooting = false
 		end
 
 		local function setShootBtn(v)
@@ -5146,8 +5155,8 @@ Shared.shoot = function() task.spawn(shootNearest) end -- hotkey (see Imported)
 		end
 
 		K.section("// ยิงฆาตกร", "// SHOOT MURDERER")
-		K.buttons({{"ดึงฆาตกรมาหน้าเราแล้วยิง", "Pull the murderer in front of you, then shoot", function() task.spawn(pullMurderer) end}})
-		K.toggle("ยิงทะลุกำแพง: เปิดปุ่มลอย กดแล้วยิงทะลุไปหาฆาตกรเลย (ท่าจากไฟล์ Murder_Mystery_2)", "Wallbang: floating button, press to shoot through walls at the murderer", false, setShootBtn)
+		K.buttons({{"วาร์ปไปยิงฆาตกรแล้วกลับ", "Warp to the murderer, shoot, return", function() task.spawn(pullMurderer) end}})
+		K.toggle("ปุ่มลอยยิงฆาตกร (กดแล้วยิงไปที่ฆาตกรเลย)", "Floating button: shoot at the murderer", false, setShootBtn)
 		-- auto shoot settings: delay between checks, max range to the murderer (0 = unlimited), optional wall check (off = old behaviour)
 		local autoDelay, autoRange, autoLos = 0.1, 0, false
 		local function autoGate()
