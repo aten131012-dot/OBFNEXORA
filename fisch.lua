@@ -1400,12 +1400,12 @@ local function buildFishing(Hub)
 	local PlayerGui = LP:WaitForChild("PlayerGui")
 	if not RS:WaitForChild("events", 3) then return end -- not Fisch
 
-	local S = {Freeze = false, Equip = false, Cast = false, Shake = false, Reel = false, Mode = "Perfect", Perfect = 95, Busy = false}
+	local S = {Freeze = false, Equip = false, Cast = false, Shake = false, Reel = false, Mode = "Perfect", Perfect = 100, Busy = false}
 	local frozenPart
 
 	Hub:AddTranslations("th", {
 		["Fishing"] = "ตกปลา", ["Freeze Character"] = "ตรึงตัวละคร", ["Auto Equip Rod"] = "หยิบเบ็ดอัตโนมัติ",
-		["Auto Cast"] = "เหวี่ยงอัตโนมัติ", ["Cast Mode"] = "โหมดเหวี่ยง", ["Perfect Power (%)"] = "พลังที่ปล่อยเบ็ดโหมด Perfect (%)",
+		["Auto Cast"] = "เหวี่ยงอัตโนมัติ", ["Cast Mode"] = "โหมดเหวี่ยง", ["Cast Level (%)"] = "ระดับพลังเหวี่ยง (%)", ["Cast input did not register"] = "กดเหวี่ยงไม่ติด", ["Cast method %s"] = "เหวี่ยงด้วยวิธีที่ %s",
 		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ",
 	})
 
@@ -1466,56 +1466,143 @@ local function buildFishing(Hub)
 		end
 	end
 
-	-- blocks while the cast button is held, then returns so press() can let go
-	local function hold(rod)
+	-- blocks while the cast input is held, until the power bar reaches the chosen level
+	local function hold(power)
 		if S.Mode == "Instant" then task.wait(0.05) return end
 		if S.Mode == "Random" then task.wait(0.2 + math.random() * 0.35) return end
-		local values = rod:FindFirstChild("values")
-		local power = values and values:FindFirstChild("power")
 		if not power then task.wait(0.55) return end
-		local started = os.clock()
-		task.wait(0.15) -- let the value rise so its scale (0-1 or 0-100) can be told apart
-		local scale = power.Value > 1.5 and 1 or 100
-		while os.clock() - started < 4 and S.Cast and power.Value * scale < S.Perfect do
+		local started, last, scale = os.clock(), 0, 100
+		while os.clock() - started < 5 and S.Cast do
+			if power.Value > 1.5 then scale = 1 end
+			local now = power.Value * scale
+			local scaleKnown = scale == 1 or os.clock() - started > 0.15
+			if scaleKnown then
+				if now >= S.Perfect - 1 then break end
+				if now < last and last >= S.Perfect - 8 then break end -- bar peaked and is falling
+			end
+			last = now
 			task.wait()
-			if scale == 100 and power.Value > 1.5 then scale = 1 end
 		end
 	end
 
-	local function press(rod)
+	local function screenPoint()
+		local vp = workspace.CurrentCamera.ViewportSize
+		return vp.X * 0.85, vp.Y * 0.45
+	end
+
+	local function mobileButton()
 		local gui = PlayerGui:FindFirstChild("FishButtonMobile")
-		local btn = gui and gui:FindFirstChild("Frame") and gui.Frame:FindFirstChild("button")
-		if btn and getconnections then
-			local down, up = getconnections(btn.InputBegan)[1], getconnections(btn.InputEnded)[1]
-			if down and down.Function and up and up.Function then
-				local input = {UserInputType = Enum.UserInputType.MouseButton1, KeyCode = Enum.KeyCode.Unknown}
-				task.spawn(down.Function, input)
-				hold(rod)
-				task.spawn(up.Function, input)
-				return
+		return gui and gui:FindFirstChild("Frame") and gui.Frame:FindFirstChild("button")
+	end
+
+	-- each method takes true (press) or false (release)
+	local methods = {
+		function(down)
+			local btn = mobileButton()
+			assert(btn and getconnections, "no mobile button")
+			local list = getconnections(down and btn.InputBegan or btn.InputEnded)
+			assert(#list > 0, "no connections")
+			local input = {UserInputType = Enum.UserInputType.Touch, KeyCode = Enum.KeyCode.Unknown,
+				UserInputState = down and Enum.UserInputState.Begin or Enum.UserInputState.End}
+			for _, c in ipairs(list) do
+				if c.Function then task.spawn(c.Function, input) end
+			end
+		end,
+		function(down)
+			local x, y = screenPoint()
+			VIM:SendTouchEvent(7, down and 0 or 2, x, y)
+		end,
+		function(down)
+			local x, y = screenPoint()
+			VIM:SendMouseButtonEvent(x, y, 0, down, game, 0)
+		end,
+		function(down)
+			assert(mouse1press and mouse1release, "no mouse1press")
+			if down then mouse1press() else mouse1release() end
+		end,
+	}
+	local working, warned = nil, false
+	local used, bad, stuckSince, equipTries = nil, {}, nil, 0
+
+	local function press(rod)
+		local values = rod:FindFirstChild("values")
+		local power = values and values:FindFirstChild("power")
+		local casted = values and values:FindFirstChild("casted")
+		local order = {}
+		if working then order[1] = working end
+		for _, i in ipairs({2, 3, 4, 1}) do
+			if i ~= working and not bad[i] then order[#order + 1] = i end
+		end
+		for _, i in ipairs(order) do
+			if not S.Cast then return end
+			local before = power and power.Value or 0
+			if pcall(methods[i], true) then
+				local t, reacted = os.clock(), false
+				repeat
+					task.wait()
+					reacted = (power and power.Value ~= before) or (casted and casted.Value == true)
+				until reacted or os.clock() - t > 0.4
+				if reacted then
+					pcall(hold, power)
+					pcall(methods[i], false)
+					local released = os.clock()
+					repeat
+						task.wait(0.1)
+						if (casted and casted.Value) or PlayerGui:FindFirstChild("shakeui") or PlayerGui:FindFirstChild("reel") then
+							working, used = i, i
+							Hub:Notify("Cast method %s", i)
+							return
+						end
+					until os.clock() - released > 2.5
+					bad[i] = true -- the bar moved but no cast followed
+					return
+				end
+				pcall(methods[i], false)
+				task.wait(0.15)
 			end
 		end
-		if mouse1press and mouse1release then
-			mouse1press()
-			hold(rod)
-			mouse1release()
-		else
-			VIM:SendMouseButtonEvent(150, 500, 0, true, game, 0)
-			hold(rod)
-			VIM:SendMouseButtonEvent(150, 500, 0, false, game, 0)
+		working = nil
+		table.clear(bad)
+		if not warned then
+			warned = true
+			Hub:Notify("Cast input did not register")
 		end
 	end
 
 	local function cast()
-		if S.Busy or PlayerGui:FindFirstChild("shakeui") or PlayerGui:FindFirstChild("reel") then return end
+		if PlayerGui:FindFirstChild("shakeui") or PlayerGui:FindFirstChild("reel") then stuckSince = nil return end
+		if S.Busy then return end
 		local rod = getRod()
-		if not rod or rod.Parent ~= LP.Character or rod:FindFirstChild("bobber") then return end
-		local casted = rod:FindFirstChild("values") and rod.values:FindFirstChild("casted")
-		if casted and casted.Value == true then return end
+		local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+		if not rod or not hum then return end
+		if rod.Parent ~= LP.Character then
+			equipTries = equipTries + 1
+			if equipTries % 20 == 1 then hum:EquipTool(rod) end
+			if equipTries % 20 == 11 then -- EquipTool did not take: use hotbar slot 1
+				VIM:SendKeyEvent(true, Enum.KeyCode.One, false, game)
+				VIM:SendKeyEvent(false, Enum.KeyCode.One, false, game)
+			end
+			return
+		end
+		equipTries = 0
+		local values = rod:FindFirstChild("values")
+		local casted = values and values:FindFirstChild("casted")
+		local bite = values and values:FindFirstChild("bite")
+		if (casted and casted.Value) or rod:FindFirstChild("bobber") then
+			if bite and bite.Value then stuckSince = nil return end
+			stuckSince = stuckSince or os.clock()
+			if os.clock() - stuckSince > 10 then -- line is out but no shake, reel or bite: cancel and change method
+				if used then bad[used] = true end
+				working, stuckSince = nil, nil
+				hum:UnequipTools()
+			end
+			return
+		end
+		stuckSince = nil
 		S.Busy = true
 		task.spawn(function()
 			pcall(press, rod)
-			task.wait(2.2)
+			task.wait(1)
 			S.Busy = false
 		end)
 	end
@@ -1533,7 +1620,7 @@ local function buildFishing(Hub)
 	sec:Toggle({Name = "Auto Equip Rod", Default = false, Callback = function(v) S.Equip = v end})
 	sec:Toggle({Name = "Auto Cast", Default = false, Callback = function(v) S.Cast = v end})
 	sec:Dropdown({Name = "Cast Mode", Options = {"Instant", "Random", "Perfect"}, Default = S.Mode, Callback = function(v) S.Mode = v end})
-	sec:Slider({Name = "Perfect Power (%)", Min = 80, Max = 100, Step = 1, Default = S.Perfect, Callback = function(v) S.Perfect = tonumber(v) or 95 end})
+	sec:Slider({Name = "Cast Level (%)", Min = 10, Max = 100, Step = 1, Default = S.Perfect, Callback = function(v) S.Perfect = tonumber(v) or 100 end})
 	sec:Toggle({Name = "Auto Shake", Default = false, Callback = function(v) S.Shake = v end})
 	sec:Toggle({Name = "Auto Reel", Default = false, Callback = function(v) S.Reel = v end})
 
