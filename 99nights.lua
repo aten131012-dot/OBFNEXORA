@@ -2,9 +2,8 @@
 	Premium Hub UI  (single file, Luau, client side)
 
 	Flow when the script runs:
-	  1. Loading screen: small logo square with a 1 - 100% counter and a music clip
-	  2. Loading clip (intro1/2/3.pack by the chosen graphics level), then FPS boost
-	  3. Main window: sidebar, search, pages (Home and Settings pinned at the bottom)
+	  1. FPS boost (if enabled)
+	  2. Main window: sidebar, search, pages (Home and Settings pinned at the bottom)
 	     Settings holds Location, Language (English / Thai), Graphics, Performance, Window and more.
 	     The logo button at the top right of the screen shows / hides the window.
 
@@ -21,7 +20,7 @@
 
 -- =============================== CONFIG ===============================
 local CONFIG = {
-	HubName = "NEXORA Hub",                       -- shown next to the logo and on the loading screen
+	HubName = "NEXORA Hub",                       -- shown next to the logo
 	Version = "v1.0.0",
 	LogoId = "rbxassetid://76668825582999", -- top-left logo
 	LogoImageScale = 0.8,                  -- picture size inside the logo slots (1 = fills the slot, lower = smaller picture)
@@ -48,11 +47,6 @@ local CONFIG = {
 	DefaultIcon = "layout-grid",           -- used by tabs that have no icon of their own
 
 	DefaultQuality = "Medium",             -- "Low" / "Medium" / "High": the startup selection window is gone; Settings can still change it
-	-- Loading screen: a black box with CONFIG.LogoId, the 1 - 100% counter and a progress bar, plus one music file.
-	-- Put the mp3 in the executor workspace folder. Missing file = no music (a warning is printed), the screen still works.
-	LoadingMusic = "loading.mp3",
-	LoadingMusicVolume = 0.5,              -- 0 = silent
-	LoadingTime = 5,                       -- seconds the counter takes to go from 1 to 100 (a shorter music clip loops until then)
 
 	ToggleKey = Enum.KeyCode.RightShift,   -- show / hide the window (PC)
 	GuiName = "gui",
@@ -50155,255 +50149,10 @@ end
 	return Hub
 end
 
--- =============================== LOADING SCREEN ===============================
--- The screen appears first, then the main window is built behind the still logo (that is the only heavy moment),
--- and only then does the counter run, so the 1 - 100% animation itself never stutters.
-local function loadMusic()
-	local file = CONFIG.LoadingMusic
-	if type(file) ~= "string" or file == "" or CONFIG.LoadingMusicVolume <= 0 then return nil end
-	if not (isfile and getcustomasset) then
-		warn("[PremiumHub] loading music skipped: executor has no isfile / getcustomasset")
-		return nil
-	end
-	if not isfile(file) then
-		warn("[PremiumHub] loading music skipped: file not found in workspace: " .. file)
-		return nil
-	end
-	local ok, id = pcall(getcustomasset, file)
-	if not ok then
-		warn("[PremiumHub] loading music skipped: " .. tostring(id))
-		return nil
-	end
-	return new("Sound", {Name = "LoadingMusic", SoundId = id, Volume = CONFIG.LoadingMusicVolume, Looped = true}, Gui)
-end
-
--- build: function that creates the main window; returns (true, hub) or (false, error)
-local function runLoading(build)
-	local BW, BH, PAD, LOGO = 320, 172, 22, 64
-	local LOGO_Y = 40
-	local animate = not State.reduceMotion
-	local fxRing = State.quality ~= "Low"          -- pulse ring is skipped on Low
-	local fxRich = animate and State.quality ~= "Low" -- particles, scanline, glow, dots are skipped on Low
-	local closed = false
-	local loops = {} -- endless tweens, cancelled when the screen closes
-	local function loop(obj, seconds, props, style, reverses)
-		local t = TweenService:Create(obj, TweenInfo.new(seconds, style or Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1, reverses or false), props)
-		t:Play()
-		loops[#loops + 1] = t
-		return t
-	end
-	local function stopLoops()
-		for _, t in ipairs(loops) do pcall(function() t:Cancel() end) end
-		loops = {}
-	end
-
-	local backdrop = new("Frame", {Name = "Loader", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true, ZIndex = 10}, Gui)
-	local box = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(BW, BH), BackgroundColor3 = Color3.fromRGB(8, 8, 10), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 11}, backdrop)
-	corner(box, 22)
-	local edge = stroke(box, C.accent2, 1, 1.5)
-	local boxScale = new("UIScale", {Scale = 0.85}, box)
-
-	-- effects layer (particles, scanline, dots): sits under the logo and texts, started after the build
-	local fx = new("Frame", {Name = "FX", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 11}, box)
-
-	-- corner brackets
-	local brackets = {}
-	local function bracket(ax, ay)
-		local sx, sy = (ax == 1) and -1 or 1, (ay == 1) and -1 or 1
-		local function bar(w, h)
-			brackets[#brackets + 1] = new("Frame", {AnchorPoint = Vector2.new(ax, ay), Position = UDim2.new(ax, 9 * sx, ay, 9 * sy), Size = UDim2.fromOffset(w, h), BackgroundColor3 = C.accent2, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 12}, box)
-		end
-		bar(14, 2)
-		bar(2, 14)
-	end
-	bracket(0, 0) bracket(1, 0) bracket(0, 1) bracket(1, 1)
-
-	-- header: hub name on the left, version on the right, fading divider under it
-	local title = text(box, {text = string.upper(CONFIG.HubName), ts = 12, font = F.bold, color = C.muted, pos = UDim2.fromOffset(PAD, 16), size = UDim2.fromOffset(BW - PAD * 2 - 60, 16)})
-	title.ZIndex = 12
-	title.TextTransparency = 1
-	local ver = text(box, {text = CONFIG.Version, ts = 11, font = F.med, color = C.muted, align = Enum.TextXAlignment.Right, pos = UDim2.fromOffset(BW - PAD - 60, 16), size = UDim2.fromOffset(60, 16)})
-	ver.ZIndex = 12
-	ver.TextTransparency = 1
-	local divider = new("Frame", {Position = UDim2.fromOffset(PAD, 34), Size = UDim2.fromOffset(BW - PAD * 2, 1), BackgroundColor3 = C.accent2, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 12}, box)
-	new("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.35), NumberSequenceKeypoint.new(1, 1)})}, divider)
-
-	-- pulse ring behind the logo
-	local ring
-	if animate and fxRing then
-		ring = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(PAD + LOGO / 2, LOGO_Y + LOGO / 2), Size = UDim2.fromOffset(LOGO, LOGO), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 11}, box)
-		corner(ring, 20)
-		local rs = stroke(ring, C.accent2, 0.4, 2)
-		loop(ring, 1.5, {Size = UDim2.fromOffset(LOGO + 34, LOGO + 34)}, Enum.EasingStyle.Quad)
-		loop(rs, 1.5, {Transparency = 1}, Enum.EasingStyle.Quad)
-	end
-
-	local logo = new("ImageLabel", {Position = UDim2.fromOffset(PAD, LOGO_Y), Size = UDim2.fromOffset(LOGO, LOGO), BackgroundColor3 = C.card, BackgroundTransparency = 1, Image = CONFIG.LogoId, ImageTransparency = 1, ScaleType = Enum.ScaleType.Fit, BorderSizePixel = 0, ZIndex = 12}, box)
-	corner(logo, 16)
-	local logoStroke = stroke(logo, C.accent, 1, 1.5)
-	local num = text(box, {text = "1%", ts = 40, font = F.bold, color = C.accent2, pos = UDim2.fromOffset(PAD + LOGO + 14, LOGO_Y), size = UDim2.fromOffset(BW - PAD * 2 - LOGO - 14, LOGO)})
-	num.ZIndex = 12
-	num.TextTransparency = 1
-
-	-- progress bar
-	local track = new("Frame", {Position = UDim2.fromOffset(PAD, 118), Size = UDim2.fromOffset(BW - PAD * 2, 8), BackgroundColor3 = C.card3, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 12}, box)
-	corner(track, 4)
-	local fill = new("Frame", {Size = UDim2.fromScale(0.01, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 13}, track)
-	corner(fill, 4)
-	gradient(fill, C.accent, C.accent2, 0)
-
-	-- status line under the bar (changes with progress)
-	local status = text(box, {text = tr("Initializing") .. "...", ts = 11, font = F.med, color = C.muted, pos = UDim2.fromOffset(PAD, 138), size = UDim2.fromOffset(BW - PAD * 2 - 40, 16)})
-	status.ZIndex = 12
-	status.TextTransparency = 1
-
-	local shine
-	if animate then
-		shine = new("Frame", {Size = UDim2.fromScale(0.35, 1), Position = UDim2.fromScale(-0.4, 0), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 14}, fill)
-		new("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.45), NumberSequenceKeypoint.new(1, 1)})}, shine)
-		loop(shine, 1.1, {Position = UDim2.fromScale(1.05, 0)})
-		-- light running around the edge of the box
-		local g = new("UIGradient", {Color = ColorSequence.new({ColorSequenceKeypoint.new(0, C.line), ColorSequenceKeypoint.new(0.5, C.accent2), ColorSequenceKeypoint.new(1, C.line)})}, edge)
-		loop(g, 3, {Rotation = 360})
-	end
-
-	-- starts the richer effects; called once the build is done and the counter begins
-	local dots = {}
-	local function startEffects()
-		if not fxRich then return end
-		-- breathing logo outline
-		loop(logoStroke, 1.1, {Transparency = 0.85}, Enum.EasingStyle.Sine, true)
-		-- soft scanline sweeping top to bottom
-		local scan = new("Frame", {Position = UDim2.fromOffset(6, -30), Size = UDim2.fromOffset(BW - 12, 30), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 11}, fx)
-		new("UIGradient", {Rotation = 90, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.9), NumberSequenceKeypoint.new(1, 1)})}, scan)
-		loop(scan, 2.2, {Position = UDim2.fromOffset(6, BH)})
-		-- tiny particles drifting up
-		local rng = Random.new()
-		for _ = 1, 14 do
-			local x, s = rng:NextInteger(10, BW - 10), rng:NextInteger(2, 4)
-			local p = new("Frame", {Position = UDim2.fromOffset(x, BH + 4), Size = UDim2.fromOffset(s, s), BackgroundColor3 = C.accent2, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 11}, fx)
-			corner(p, 2)
-			local rise, delay = rng:NextNumber(2.4, 4.4), rng:NextNumber(0, 2)
-			task.delay(delay, function()
-				if closed or not p.Parent then return end
-				p.BackgroundTransparency = 0.65
-				loop(p, rise, {Position = UDim2.fromOffset(x, -8), BackgroundTransparency = 1})
-			end)
-		end
-		-- three pulsing dots next to the status line
-		for i = 1, 3 do
-			local d = new("Frame", {Position = UDim2.fromOffset(BW - PAD - (4 - i) * 11, 142), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = C.accent2, BackgroundTransparency = 0.85, BorderSizePixel = 0, ZIndex = 12}, fx)
-			corner(d, 3)
-			dots[i] = d
-			task.delay((i - 1) * 0.18, function()
-				if closed or not d.Parent then return end
-				loop(d, 0.5, {BackgroundTransparency = 0.1}, Enum.EasingStyle.Sine, true)
-			end)
-		end
-	end
-
-	-- keep it inside very small screens
-	local function fitScale()
-		local vp = Gui.AbsoluteSize
-		return math.clamp(math.min((vp.X - 24) / BW, (vp.Y - 24) / BH), 0.5, 1)
-	end
-	local fitConn = Gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() boxScale.Scale = fitScale() end)
-
-	local function setVisible(on, t)
-		local d = on and 0 or 1
-		tw(backdrop, t, {BackgroundTransparency = on and 0.25 or 1})
-		tw(box, t, {BackgroundTransparency = d})
-		tw(edge, t, {Transparency = on and 0.45 or 1})
-		tw(logo, t, {BackgroundTransparency = d, ImageTransparency = d})
-		tw(logoStroke, t, {Transparency = on and 0.35 or 1})
-		tw(num, t, {TextTransparency = d})
-		tw(track, t, {BackgroundTransparency = d})
-		tw(fill, t, {BackgroundTransparency = d})
-		tw(title, t, {TextTransparency = d})
-		tw(ver, t, {TextTransparency = d})
-		tw(status, t, {TextTransparency = d})
-		tw(divider, t, {BackgroundTransparency = d})
-		for _, b in ipairs(brackets) do tw(b, t, {BackgroundTransparency = on and 0.3 or 1}) end
-	end
-	local function cleanup()
-		closed = true
-		fitConn:Disconnect()
-		stopLoops()
-		backdrop:Destroy()
-	end
-
-	-- fade in
-	setVisible(true, 0.3)
-	tw(boxScale, 0.35, {Scale = fitScale()}, Enum.EasingStyle.Back)
-	task.wait(0.4) -- let the screen render before the heavy build
-
-	local ok, hub = pcall(build)
-	if not ok then
-		cleanup()
-		return false, hub
-	end
-
-	local sound = loadMusic()
-	if sound then pcall(function() sound:Play() end) end
-	startEffects()
-
-	-- status text: fades in again whenever the step changes
-	local steps = {{1, "Initializing"}, {20, "Loading modules"}, {45, "Building interface"}, {70, "Applying settings"}, {90, "Almost ready"}}
-	local stepIdx = 1
-	local function setStatus(source, dots3)
-		status.Text = tr(source) .. (dots3 and "..." or "")
-		status.TextTransparency = 1
-		tw(status, 0.25, {TextTransparency = 0})
-	end
-
-	-- counter 1 -> 100, time based so it stays smooth even if frames drop
-	local total = math.max(CONFIG.LoadingTime, 0.5)
-	local t0, shown = os.clock(), 0
-	while Alive do
-		local a = math.clamp((os.clock() - t0) / total, 0, 1)
-		local eased = 0.5 * a + 0.5 * (a * a * (3 - 2 * a)) -- gentle ease, no long stall at either end
-		fill.Size = UDim2.fromScale(0.01 + 0.99 * eased, 1)
-		local n = math.floor(1 + 99 * eased + 0.5)
-		if n ~= shown then -- only touch the label when the number changes
-			shown = n
-			num.Text = n .. "%"
-			while stepIdx < #steps and n >= steps[stepIdx + 1][1] do
-				stepIdx = stepIdx + 1
-				setStatus(steps[stepIdx][2], true)
-			end
-		end
-		if a >= 1 then break end
-		RunService.RenderStepped:Wait()
-	end
-	if not Alive then
-		closed = true
-		if sound then sound:Destroy() end
-		return false, "closed while loading"
-	end
-	num.Text = "100%"
-	fill.Size = UDim2.fromScale(1, 1)
-	setStatus("Ready", false)
-	task.wait(0.3)
-
-	-- fade out
-	stopLoops()
-	fx.Visible = false
-	if shine then shine.Visible = false end
-	if ring then ring.Visible = false end
-	setVisible(false, 0.25)
-	tw(boxScale, 0.25, {Scale = 0.9}, nil, Enum.EasingDirection.In)
-	if sound then tw(sound, 0.25, {Volume = 0}) end
-	task.wait(duration(0.25))
-	if sound then sound:Destroy() end
-	cleanup()
-	return true, hub
-end
-
 -- =============================== START ===============================
 State.device = detectDevice()
-local built, hub = runLoading(function()
-	local ok, h = pcall(buildMain)
-	if not ok then error(h, 0) end
+local built, hub = pcall(function()
+	local h = buildMain()
 	applyQuality(State.quality)
 	return h
 end)
@@ -50417,7 +50166,7 @@ end
 if State.fpsBoost then startBoost(State.fpsLevel) end
 hub.Ready = true
 hub:Open()
-task.spawn(fetchGeo) -- country / time zone lookup, started after loading so it never slows start-up
+task.spawn(fetchGeo) -- country / time zone lookup, runs in the background so it never slows start-up
 pcall(function()
 	if typeof(getgenv) == "function" then getgenv().PremiumHub = hub end
 end)
