@@ -33,7 +33,7 @@ local CONFIG = {
 	-- Any value may also be a full PNG URL or an "rbxassetid://..." id. Failed icons fall back to a letter badge.
 	Icons = {
 		["Music"] = "music", ["Import Music"] = "download", ["Players"] = "users", ["Avatar"] = "circle-user-round",
-		["Kid Mode"] = "baby", ["Tools"] = "wrench", ["Home"] = "house", ["Fishing"] = "fish", ["Clip Features"] = "star", ["Less Lag"] = "zap", ["Extras"] = "shield", ["Search Teleport"] = "map-pin", ["Fisch Teleport"] = "map-pin", ["Fisch Player"] = "user", ["Protection"] = "shield",
+		["Kid Mode"] = "baby", ["Tools"] = "wrench", ["Home"] = "house", ["Fishing"] = "fish", ["Handy Tools"] = "star", ["Less Lag"] = "zap", ["Extras"] = "shield", ["Search Teleport"] = "map-pin", ["Fisch Teleport"] = "map-pin", ["Fisch Player"] = "user", ["Protection"] = "shield",
 		["Chat & Spam"] = "message-square", ["Character & Warp"] = "navigation", ["House"] = "house",
 		["Vehicles"] = "car", ["Settings"] = "settings", ["Credits"] = "award", ["Minimize"] = "minimize-2",
 		["FPS"] = "gauge", ["Ping"] = "wifi", ["Time"] = "timer", ["Boost"] = "zap", ["Copy"] = "copy", ["Reset"] = "rotate-ccw",
@@ -1390,6 +1390,95 @@ function Page:Section(title, startOpen, column)
 	return sec
 end
 
+-- black-and-white destination card: outline, arrow and a press effect
+local function styleCard(button)
+	local TweenService = game:GetService("TweenService")
+	button.AutoButtonColor = false
+	button.BackgroundColor3 = Color3.fromRGB(24, 24, 24) -- no gradient: it would tint the text too
+	button.TextColor3 = Color3.new(1, 1, 1)
+	button.Font = Enum.Font.GothamBold
+	button.TextSize = 12
+	button.TextXAlignment = Enum.TextXAlignment.Left
+	button.TextTruncate = Enum.TextTruncate.AtEnd
+	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 10)
+	local line = Instance.new("UIStroke", button)
+	line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	line.Color = Color3.fromRGB(110, 110, 110)
+	local pad = Instance.new("UIPadding", button)
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 20)
+	local arrow = Instance.new("TextLabel", button)
+	arrow.BackgroundTransparency = 1
+	arrow.AnchorPoint = Vector2.new(1, 0.5)
+	arrow.Position = UDim2.new(1, 15, 0.5, 0)
+	arrow.Size = UDim2.fromOffset(14, 14)
+	arrow.Font = Enum.Font.GothamBold
+	arrow.TextSize = 14
+	arrow.TextColor3 = Color3.new(1, 1, 1)
+	arrow.Text = "›"
+	local scale = Instance.new("UIScale", button)
+	button.Activated:Connect(function()
+		line.Color = Color3.new(1, 1, 1)
+		scale.Scale = 0.93
+		TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back), {Scale = 1}):Play()
+		TweenService:Create(line, TweenInfo.new(0.6), {Color = Color3.fromRGB(110, 110, 110)}):Play()
+	end)
+end
+
+-- search field placed at the top of a card list
+local function searchBox(holder, onChange)
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(1, -4, 0, 34)
+	box.Position = UDim2.fromOffset(2, 2)
+	box.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+	box.TextColor3 = Color3.new(1, 1, 1)
+	box.PlaceholderText = "ค้นหา..."
+	box.Text = ""
+	box.ClearTextOnFocus = false
+	box.Font = Enum.Font.Gotham
+	box.TextSize = 13
+	box.Parent = holder
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
+	local line = Instance.new("UIStroke", box)
+	line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	line.Color = Color3.fromRGB(110, 110, 110)
+	box:GetPropertyChangedSignal("Text"):Connect(function() onChange(string.lower(box.Text)) end)
+	return box
+end
+
+-- teleport with a short black fade and title
+local warping = false
+local function warp(cf)
+	if warping then return end
+	warping = true
+	local TweenService = game:GetService("TweenService")
+	local cover = Instance.new("TextLabel")
+	cover.Size = UDim2.new(1, 0, 1, 200)
+	cover.Position = UDim2.fromOffset(0, -100)
+	cover.BackgroundColor3 = Color3.new()
+	cover.BackgroundTransparency = 1
+	cover.TextTransparency = 1
+	cover.TextColor3 = Color3.new(1, 1, 1)
+	cover.Font = Enum.Font.GothamBlack
+	cover.TextSize = 34
+	cover.Text = "N E X O R A"
+	cover.ZIndex = 100
+	cover.Parent = Gui
+	local function fade(alpha, seconds)
+		TweenService:Create(cover, TweenInfo.new(seconds), {BackgroundTransparency = alpha, TextTransparency = alpha}):Play()
+		task.wait(seconds)
+	end
+	pcall(function()
+		fade(0, 0.25)
+		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if root then root.CFrame = cf end
+		task.wait(0.25)
+		fade(1, 0.35)
+	end)
+	cover:Destroy()
+	warping = false
+end
+
 -- ====================== TELEPORT + PLAYER TABS ======================
 local function buildExtras(Hub)
 	local RS = game:GetService("ReplicatedStorage")
@@ -1486,9 +1575,9 @@ local function buildExtras(Hub)
 			local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
 			if not hrp or not entry then return end
 			if entry.look then
-				hrp.CFrame = CFrame.new(entry.pos + Vector3.new(0, 1.5, 0), entry.pos + entry.look)
+				task.spawn(warp, CFrame.new(entry.pos + Vector3.new(0, 1.5, 0), entry.pos + entry.look))
 			else
-				hrp.CFrame = CFrame.new(entry.pos + Vector3.new(0, 1.5, 0))
+				task.spawn(warp, CFrame.new(entry.pos + Vector3.new(0, 1.5, 0)))
 			end
 		end)
 	end
@@ -1587,16 +1676,41 @@ local function buildExtras(Hub)
 
 	-- Teleport tab
 	local tp = Hub:AddTab("Fisch Teleport")
+	Hub.TeleportTab = tp
 
-	local isleSec = tp:Section("Islands", true, 1)
-	isleSec:Dropdown({Name = "Destination Island", Options = IslandNames, Default = FS.SelectedIsland, Callback = function(v)
-		if type(v) == "string" then FS.SelectedIsland = v end
-	end})
-	isleSec:Button({Name = "Teleport to Island", Callback = function() teleportTo(IslandData[FS.SelectedIsland]) end})
-
-	local keySec = tp:Section("Key Places", true, 1)
-	keySec:Button({Name = "Teleport to Fish Merchant", Callback = function() teleportTo(IslandData["Fish Merchant"]) end})
-	keySec:Button({Name = "Teleport to Enchant Room", Callback = function() teleportTo(IslandData["Enchant Room"]) end})
+	local holder = tp:Section("Islands", true, 1):Frame(330, "Islands")
+	local grid = Instance.new("ScrollingFrame")
+	grid.Position = UDim2.fromOffset(0, 42)
+	grid.Size = UDim2.new(1, 0, 1, -42)
+	grid.BackgroundTransparency = 1
+	grid.BorderSizePixel = 0
+	grid.ScrollBarThickness = 3
+	grid.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	grid.CanvasSize = UDim2.new()
+	grid.Parent = holder
+	local layout = Instance.new("UIGridLayout", grid)
+	layout.CellSize = UDim2.new(0.5, -6, 0, 40)
+	layout.CellPadding = UDim2.fromOffset(6, 6)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	local pad = Instance.new("UIPadding", grid) -- room for the card outlines
+	pad.PaddingTop, pad.PaddingLeft = UDim.new(0, 2), UDim.new(0, 2)
+	local stops = {}
+	for _, name in ipairs(IslandNames) do stops[#stops + 1] = name end
+	stops[#stops + 1] = "Fish Merchant"
+	stops[#stops + 1] = "Enchant Room"
+	for order, name in ipairs(stops) do
+		local card = Instance.new("TextButton")
+		card.LayoutOrder = order
+		card.Text = name
+		styleCard(card)
+		card.Parent = grid
+		card.Activated:Connect(function() teleportTo(IslandData[name]) end)
+	end
+	searchBox(holder, function(query)
+		for _, card in ipairs(grid:GetChildren()) do
+			if card:IsA("TextButton") then card.Visible = string.find(string.lower(card.Text), query, 1, true) ~= nil end
+		end
+	end)
 
 	local spotSec = tp:Section("Saved Spots", true, 2)
 	spotSec:Input({Name = "Spot Name", Description = "Leave empty for an automatic name.", Placeholder = "e.g. Favourite pier", Default = "", Callback = function(v)
@@ -1729,23 +1843,13 @@ local function buildFinder(Hub)
 
 	Hub:AddTranslations("th", {
 		["Search Teleport"] = "ค้นหาแล้ววาร์ป", ["Areas"] = "แอเรีย / เกาะ", ["Zones"] = "โซนตกปลา", ["Spawns"] = "จุดเกิด", ["NPCs"] = "ตัวละคร NPC",
-		["Rescan"] = "สแกนใหม่", ["Whole Map"] = "ทั้งแมพ", ["Scan Whole Map"] = "บินสแกนทั้งแมพ", ["Map scan finished"] = "สแกนแมพเสร็จแล้ว", ["No character yet"] = "ยังไม่มีตัวละคร",
+		["Rescan"] = "สแกนใหม่", ["No character yet"] = "ยังไม่มีตัวละคร",
 	})
-	local tab = Hub:AddTab("Search Teleport")
+	local tab = Hub.TeleportTab or Hub:AddTab("Fisch Teleport")
 
 	local function searchList(title, list, column)
 		local sec = tab:Section(title, true, column)
 		local holder = sec:Frame(280, title)
-		local box = Instance.new("TextBox")
-		box.Size = UDim2.new(1, 0, 0, 36)
-		box.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-		box.TextColor3 = Color3.new(1, 1, 1)
-		box.PlaceholderText = "ค้นหา..."
-		box.Text = ""
-		box.ClearTextOnFocus = false
-		box.Font = Enum.Font.Gotham
-		box.TextSize = 13
-		box.Parent = holder
 		local scroll = Instance.new("ScrollingFrame")
 		scroll.Position = UDim2.fromOffset(0, 42)
 		scroll.Size = UDim2.new(1, 0, 1, -42)
@@ -1757,32 +1861,35 @@ local function buildFinder(Hub)
 		scroll.Parent = holder
 		Instance.new("UIListLayout", scroll).Padding = UDim.new(0, 4)
 
+		local query = ""
+		local function filter()
+			for _, card in ipairs(scroll:GetChildren()) do
+				if card:IsA("TextButton") then card.Visible = string.find(string.lower(card.Text), query, 1, true) ~= nil end
+			end
+		end
+		searchBox(holder, function(text) query = text; filter() end)
+
 		local function refresh()
 			for _, child in ipairs(scroll:GetChildren()) do
 				if child:IsA("TextButton") then child:Destroy() end
 			end
-			local names, query = {}, string.lower(box.Text)
-			for name in pairs(list) do
-				if query == "" or string.find(string.lower(name), query, 1, true) then names[#names + 1] = name end
-			end
+			local names = {}
+			for name in pairs(list) do names[#names + 1] = name end
 			table.sort(names)
 			for _, name in ipairs(names) do
 				local b = Instance.new("TextButton")
-				b.Size = UDim2.new(1, -6, 0, 32)
-				b.BackgroundColor3 = Color3.fromRGB(32, 32, 32)
-				b.TextColor3 = Color3.new(1, 1, 1)
-				b.Font = Enum.Font.Gotham
-				b.TextSize = 13
+				b.Size = UDim2.new(1, -8, 0, 36)
+				styleCard(b)
 				b.Text = name
 				b.Parent = scroll
 				b.Activated:Connect(function()
 					local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
 					if not root then Hub:Notify("No character yet") return end
-					root.CFrame = CFrame.new(list[name] + Vector3.new(0, 5, 0))
+					task.spawn(warp, CFrame.new(list[name] + Vector3.new(0, 5, 0)))
 				end)
 			end
+			filter()
 		end
-		box:GetPropertyChangedSignal("Text"):Connect(refresh)
 		sec:Button({Name = "Rescan", Callback = function() scan(); refresh() end})
 		return refresh
 	end
@@ -1792,73 +1899,9 @@ local function buildFinder(Hub)
 		searchList("Areas", areas, 1), searchList("Zones", zones, 2),
 		searchList("Spawns", spawns, 1), searchList("NPCs", npcs, 2),
 	}
-	-- remembered between runs, so one tour of the map is enough
-	local store = {areas = areas, zones = zones, spawns = spawns, npcs = npcs}
-	local saved = readSettings().foundPlaces
-	if type(saved) == "table" then
-		for key, list in pairs(store) do
-			for name, p in pairs(type(saved[key]) == "table" and saved[key] or {}) do
-				list[name] = list[name] or Vector3.new(p[1], p[2], p[3])
-			end
-		end
-	end
-	local function remember()
-		local out = {}
-		for key, list in pairs(store) do
-			out[key] = {}
-			for name, p in pairs(list) do out[key][name] = {p.X, p.Y, p.Z} end
-		end
-		saveSetting("foundPlaces", out)
-	end
-
-	-- the known island positions from the earlier farm, used as stops for the tour
-	local STOPS = {
-		{357, 134, 238}, {495, 150, 230}, {-1480, 133, 715}, {-935, 132, -1125}, {-170, 145, 1930},
-		{2620, 145, 2370}, {2430, 135, -680}, {-2485, 135, 1560}, {5880, 155, 340}, {28, 135, -840},
-		{954, -710, 1218}, {-118, -488, 1019}, {-1655, -235, -2845}, {1316, -401, -44},
-	}
-	local touring = false
-	local function tour()
-		if touring then return end
-		local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-		if not root then Hub:Notify("No character yet") return end
-		touring = true
-		local home, wasAnchored = root.CFrame, root.Anchored
-		local ok, err = pcall(function()
-			local queue, visited = {}, {}
-			for _, p in ipairs(STOPS) do queue[#queue + 1] = Vector3.new(p[1], p[2], p[3]) end
-			local n = 0
-			while Alive and root.Parent and n < #queue and n < 80 do
-				n = n + 1
-				local pos = queue[n]
-				local near = false
-				for _, v in ipairs(visited) do
-					if (v - pos).Magnitude < 500 then near = true break end
-				end
-				if not near then
-					visited[#visited + 1] = pos
-					root.Anchored = true -- do not fall or drown while the area loads
-					root.CFrame = CFrame.new(pos + Vector3.new(0, 8, 0))
-					task.wait(2.5)
-					scan()
-					-- places found on the way become further stops
-					for _, p in pairs(areas) do
-						if not table.find(queue, p) then queue[#queue + 1] = p end
-					end
-				end
-			end
-		end)
-		if root.Parent then
-			root.CFrame = home
-			root.Anchored = wasAnchored
-		end
-		touring = false
-		if not ok then warn("[NEXORA] tour: " .. tostring(err)) end
-		remember()
-		for _, refresh in ipairs(lists) do refresh() end
+	for _, refresh in ipairs(lists) do refresh() end
 		Hub:Notify("Map scan finished")
 	end
-	tab:Section("Whole Map", true, 1):Button({Name = "Scan Whole Map", Callback = function() task.spawn(tour) end})
 
 	for _, refresh in ipairs(lists) do refresh() end
 end
@@ -1945,7 +1988,7 @@ local function buildMore(Hub)
 	esp:Slider({Name = "ESP Range", Min = 100, Max = 10000, Step = 100, Default = E.Range, Callback = function(v) E.Range = tonumber(v) or 2000 end})
 
 	-- admin guard
-	local A = {On = false, Leave = false, Ids = tostring(saved.adminIds or ""), Group = tostring(saved.adminGroup or ""), Rank = 2}
+	local A = {On = false, Leave = false, Ids = tostring(saved.adminIds or ""), Group = game.CreatorType == Enum.CreatorType.Group and game.CreatorId or nil}
 	local reported = {}
 	local function check(p)
 		if not A.On or p == LP or reported[p] then return end
@@ -1953,10 +1996,14 @@ local function buildMore(Hub)
 		for id in string.gmatch(A.Ids, "%d+") do
 			if tonumber(id) == p.UserId then found = true end
 		end
-		local group = tonumber(A.Group)
-		if not found and group then
-			local ok, rank = pcall(p.GetRankInGroup, p, group)
-			found = ok and rank >= A.Rank
+		if not found and A.Group then
+			local ok, role = pcall(p.GetRoleInGroup, p, A.Group)
+			if ok then
+				role = string.lower(role)
+				for _, word in ipairs({"moderator", "admin", "manager", "developer", "owner", "staff"}) do
+					if string.find(role, word, 1, true) then found = true end
+				end
+			end
 		end
 		if not found then return end
 		reported[p] = true
@@ -1971,8 +2018,6 @@ local function buildMore(Hub)
 
 	local guard = tab:Section("Admin Guard", true, 2)
 	guard:Input({Name = "Admin User IDs", Placeholder = "123, 456", Default = A.Ids, Callback = function(v) A.Ids = v; saveSetting("adminIds", v); checkAll() end})
-	guard:Input({Name = "Admin Group ID", Placeholder = "Group ID", Default = A.Group, Callback = function(v) A.Group = v; saveSetting("adminGroup", v); checkAll() end})
-	guard:Slider({Name = "Minimum Group Rank", Min = 1, Max = 255, Step = 1, Default = A.Rank, Callback = function(v) A.Rank = tonumber(v) or 2 end})
 	guard:Toggle({Name = "Leave When Found", Default = false, Callback = function(v) A.Leave = v end})
 	guard:Toggle({Name = "Watch Admins", Default = false, Callback = function(v) A.On = v; if v then checkAll() end end})
 
@@ -2201,13 +2246,13 @@ local function buildClip(Hub)
 	conns[#conns + 1] = LP.ChildAdded:Connect(function(c) if c:IsA("Backpack") then watch(c) end end)
 
 	Hub:AddTranslations("th", {
-		["Clip Features"] = "ฟังก์ชันจากคลิป", ["Helpers"] = "ตัวช่วย", ["Show Real Ping"] = "แสดงปิง",
+		["Handy Tools"] = "เครื่องมือเสริม", ["Helpers"] = "ตัวช่วย", ["Show Real Ping"] = "แสดงปิง",
 		["Fish Notification"] = "แจ้งเตือนได้ปลา", ["Hide Minigame UI"] = "ซ่อนหน้าจอมินิเกม", ["Cancel Fishing"] = "ยกเลิกการตกปลา",
 		["Instant Respawn"] = "รีเซ็ตตัวละคร", ["Teleport To Player"] = "วาร์ปหาผู้เล่น", ["Player Name"] = "ชื่อผู้เล่น",
 		["Teleport"] = "วาร์ป", ["Webhook"] = "เว็บฮุค Discord", ["Webhook URL"] = "ลิงก์เว็บฮุค", ["Send Catches"] = "ส่งปลาที่ได้",
 		["Got fish: %s"] = "ได้ปลา: %s", ["Player not found"] = "ไม่เจอผู้เล่น",
 	})
-	local tab = Hub:AddTab("Clip Features")
+	local tab = Hub:AddTab("Handy Tools")
 
 	local h = tab:Section("Helpers", true, 1)
 	h:Toggle({Name = "Show Real Ping", Default = false, Callback = function(v) S.Ping = v; label.Visible = v end})
@@ -2237,7 +2282,7 @@ local function buildClip(Hub)
 			local target = other.Character and other.Character:FindFirstChild("HumanoidRootPart")
 			if root and target and other ~= LP and name ~= "" and (string.find(string.lower(other.Name), name, 1, true)
 				or string.find(string.lower(other.DisplayName), name, 1, true)) then
-				root.CFrame = target.CFrame * CFrame.new(0, 0, 4)
+				task.spawn(warp, target.CFrame * CFrame.new(0, 0, 4))
 				return
 			end
 		end
@@ -2383,11 +2428,10 @@ local function buildFishing(Hub)
 	if not RS:WaitForChild("events", 3) then return end -- not Fisch
 
 	local S = {Freeze = false, Equip = false, Cast = false, Shake = false, Reel = false, Mode = "Perfect", Perfect = 100, Busy = false}
-	local frozenPart
 	Hub:AddTranslations("th", {
 		["Fishing"] = "ตกปลา", ["Freeze Character"] = "ตรึงตัวละคร", ["Auto Equip Rod"] = "หยิบเบ็ดอัตโนมัติ",
 		["Auto Cast"] = "เหวี่ยงอัตโนมัติ", ["Cast Mode"] = "โหมดเหวี่ยง", ["Cast Level (%)"] = "ระดับพลังเหวี่ยง (%)",
-		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ", ["Instant Reel (test)"] = "ดึงปลาทันที (ทดลอง)", ["Cast input did not register"] = "กดเหวี่ยงไม่ติด", ["Cannot read the power bar"] = "อ่านหลอดพลังไม่ได้",
+		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ", ["Fast Mode"] = "โหมดเร็ว", ["Cast input did not register"] = "กดเหวี่ยงไม่ติด", ["Cannot read the power bar"] = "อ่านหลอดพลังไม่ได้",
 		["Rod button not found"] = "ไม่เจอปุ่มเบ็ด",
 	})
 
@@ -2501,8 +2545,8 @@ local function buildFishing(Hub)
 			local ok, err = pcall(press, rod)
 			if not ok then warn("[NEXORA] cast: " .. tostring(err)) end
 			local t = os.clock() -- free the button as soon as the game registers the line
-			repeat task.wait(0.05) until (casted and casted.Value) or os.clock() - t > 1.2
-			task.wait(0.15)
+			repeat task.wait() until (casted and casted.Value) or os.clock() - t > (S.Fast and 0.5 or 1.2)
+			if not S.Fast then task.wait(0.15) end
 			S.Busy = false
 		end)
 	end
@@ -2541,18 +2585,6 @@ local function buildFishing(Hub)
 		end
 	end
 
-	-- experimental: (100, true) is the older Fisch argument list; it is not confirmed by the dump or the log
-	local finished
-	local function instantReel()
-		local gui = PlayerGui:FindFirstChild("reel")
-		if not gui or gui == finished then return end
-		finished = gui
-		task.delay(0.3, function()
-			local remote = RS.events:FindFirstChild("reelfinished")
-			if S.Instant and gui.Parent and remote then remote:FireServer(100, true) end
-		end)
-	end
-
 	local function shake()
 		local ui = PlayerGui:FindFirstChild("shakeui")
 		local zone = ui and ui:FindFirstChild("safezone")
@@ -2565,11 +2597,17 @@ local function buildFishing(Hub)
 		end
 	end
 
+	local stored -- walk / jump values from before freezing
 	local function setFrozen(on)
-		local root = on and LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") or nil
-		if frozenPart and frozenPart ~= root then frozenPart.Anchored = false end
-		if root then root.Anchored = true end
-		frozenPart = root
+		local hum = on and LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") or nil
+		if stored and stored.hum ~= hum then
+			stored.hum.WalkSpeed, stored.hum.JumpPower, stored.hum.JumpHeight = stored.ws, stored.jp, stored.jh
+			stored = nil
+		end
+		if hum then -- never anchor: the game will not let an anchored character fish
+			stored = stored or {hum = hum, ws = hum.WalkSpeed, jp = hum.JumpPower, jh = hum.JumpHeight}
+			hum.WalkSpeed, hum.JumpPower, hum.JumpHeight = 0, 0, 0
+		end
 	end
 
 	local tab = Hub:AddTab("Fishing")
@@ -2579,8 +2617,8 @@ local function buildFishing(Hub)
 	local AutoCast = sec:Toggle({Name = "Auto Cast", Default = false, Callback = function(v) S.Cast = v end})
 	sec:Dropdown({Name = "Cast Mode", Options = {"Instant", "Random", "Perfect"}, Default = S.Mode, Callback = function(v) S.Mode = v end})
 	sec:Slider({Name = "Cast Level (%)", Min = 10, Max = 100, Step = 1, Default = S.Perfect, Callback = function(v) S.Perfect = tonumber(v) or 100 end})
+	sec:Toggle({Name = "Fast Mode", Default = false, Callback = function(v) S.Fast = v end})
 	local AutoShake = sec:Toggle({Name = "Auto Shake", Default = false, Callback = function(v) S.Shake = v end})
-	sec:Toggle({Name = "Instant Reel (test)", Default = false, Callback = function(v) S.Instant = v end})
 	local AutoReel = sec:Toggle({Name = "Auto Reel", Default = false, Callback = function(v) S.Reel = v end})
 	Hub.Fishing = {AutoCast, AutoShake, AutoReel}
 	local quick = Instance.new("TextButton")
@@ -2616,7 +2654,6 @@ local function buildFishing(Hub)
 				if S.Freeze then setFrozen(true) end
 				if S.Shake then shake() end
 				if S.Reel then reel() end
-				if S.Instant then instantReel() end
 				if S.Cast then startCast(rod) end
 			end)
 			if not ok then warn("[NEXORA] fishing: " .. tostring(err)) task.wait(1) end
@@ -2625,7 +2662,7 @@ local function buildFishing(Hub)
 	end)
 
 	Gui.Destroying:Connect(function()
-		S.Freeze, S.Equip, S.Cast, S.Shake, S.Reel, S.Instant = false, false, false, false, false, false
+		S.Freeze, S.Equip, S.Cast, S.Shake, S.Reel = false, false, false, false, false
 		setFrozen(false)
 	end)
 end
