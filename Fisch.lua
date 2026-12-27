@@ -33,7 +33,7 @@ local CONFIG = {
 	-- Any value may also be a full PNG URL or an "rbxassetid://..." id. Failed icons fall back to a letter badge.
 	Icons = {
 		["Music"] = "music", ["Import Music"] = "download", ["Players"] = "users", ["Avatar"] = "circle-user-round",
-		["Kid Mode"] = "baby", ["Tools"] = "wrench", ["Home"] = "house", ["Fishing"] = "fish", ["Handy Tools"] = "star", ["Less Lag"] = "zap", ["Extras"] = "shield", ["Search Teleport"] = "map-pin", ["Fisch Teleport"] = "map-pin", ["Fisch Player"] = "user", ["Protection"] = "shield",
+		["Kid Mode"] = "baby", ["Tools"] = "wrench", ["Home"] = "house", ["Fishing"] = "fish", ["Spear"] = "fish", ["Handy Tools"] = "star", ["Less Lag"] = "zap", ["Extras"] = "shield", ["Search Teleport"] = "map-pin", ["Fisch Teleport"] = "map-pin", ["Fisch Player"] = "user", ["Protection"] = "shield",
 		["Chat & Spam"] = "message-square", ["Character & Warp"] = "navigation", ["House"] = "house",
 		["Vehicles"] = "car", ["Settings"] = "settings", ["Credits"] = "award", ["Minimize"] = "minimize-2",
 		["FPS"] = "gauge", ["Ping"] = "wifi", ["Time"] = "timer", ["Boost"] = "zap", ["Copy"] = "copy", ["Reset"] = "rotate-ccw",
@@ -932,6 +932,14 @@ local function mountGui()
 	return g
 end
 
+-- shows an error on screen as well as in the output window
+local function reportErr(msg)
+	warn(msg)
+	pcall(function()
+		game:GetService("StarterGui"):SetCore("SendNotification", {Title = "NEXORA", Text = string.sub(tostring(msg), 1, 180), Duration = 15})
+	end)
+end
+
 local Gui = mountGui()
 local Alive = true
 local conns = {}
@@ -1795,7 +1803,6 @@ end
 -- Reads places and NPCs from the running game, so no coordinates are made up.
 -- With streaming, only what the game has loaded shows up; entries stay listed once seen.
 local function buildFinder(Hub)
-	if not game:GetService("ReplicatedStorage"):FindFirstChild("events") then return end
 	local Players = game:GetService("Players")
 	local LP = LocalPlayer
 	local areas, zones, spawns, npcs = {}, {}, {}, {}
@@ -1908,7 +1915,6 @@ end
 
 -- ==================== ESP + ADMIN GUARD + SPOT FARM ====================
 local function buildMore(Hub)
-	if not game:GetService("ReplicatedStorage"):FindFirstChild("events") then return end
 	local Players = game:GetService("Players")
 	local LP = LocalPlayer
 	local saved = readSettings()
@@ -2054,7 +2060,7 @@ local function buildMore(Hub)
 	task.spawn(function()
 		while Alive do
 			local ok, err = pcall(updateEsp)
-			if not ok then warn("[NEXORA] esp: " .. tostring(err)) task.wait(2) end
+			if not ok then reportErr("[NEXORA] esp: " .. tostring(err)) task.wait(2) end
 			task.wait(0.3)
 		end
 	end)
@@ -2200,7 +2206,6 @@ end
 -- ========================== CLIP FEATURES TAB ==========================
 local function buildClip(Hub)
 	local RS = game:GetService("ReplicatedStorage")
-	if not RS:FindFirstChild("events") then return end
 	local Players = game:GetService("Players")
 	local Stats = game:GetService("Stats")
 	local HttpService = game:GetService("HttpService")
@@ -2315,6 +2320,238 @@ local function buildClip(Hub)
 	end)
 end
 
+-- ============================== SPEAR TAB ==============================
+-- Stabbing uses the spear's own Activated handler (Tool:Activate), so the game builds the request itself.
+local function buildSpear(Hub)
+	local RS = game:GetService("ReplicatedStorage")
+	local CollectionService = game:GetService("CollectionService")
+	local LP = LocalPlayer
+	local PlayerGui = LP:WaitForChild("PlayerGui")
+	local lib = require(RS.shared.modules.library)
+	local fishLib = require(RS.shared.modules.library.fish)
+	local S = {Hold = false, Auto = false, Warp = false, Filter = false, Tap = false, Pick = {}}
+
+	local function heldSpear()
+		local tool = LP.Character and LP.Character:FindFirstChildOfClass("Tool")
+		if tool and lib.spears[tool.Name] then return tool, lib.spears[tool.Name] end
+	end
+
+	-- every spearable fish the game has loaded right now
+	local function targets()
+		local out = {}
+		local function add(obj)
+			if obj:IsA("PVInstance") and obj:GetAttribute("UID") then
+				out[#out + 1] = {obj = obj, name = obj:GetAttribute("FishName") or obj.Name}
+			end
+		end
+		for _, zone in ipairs(CollectionService:GetTagged("SpearfishingZone")) do
+			local folder = zone:FindFirstChild("ZoneFish")
+			for _, f in ipairs(folder and folder:GetChildren() or {}) do add(f) end
+		end
+		local active = workspace:FindFirstChild("active")
+		local roaming = active and active:FindFirstChild("roamingFish")
+		for _, f in ipairs(roaming and roaming:GetChildren() or {}) do add(f) end
+		return out
+	end
+
+	local function wanted(name)
+		if not S.Filter or not next(S.Pick) then return true end
+		local info = fishLib[name]
+		return type(info) == "table" and S.Pick[info.Rarity] == true
+	end
+
+	local function stab(manual)
+		local tool, stats = heldSpear()
+		local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+		if not tool or not root then
+			if manual then Hub:Notify("Hold your spear first") end
+			return
+		end
+		if PlayerGui:FindFirstChild("stab") or PlayerGui:FindFirstChild("reel") then return end
+		local best, bestDist
+		for _, t in ipairs(targets()) do
+			local dist = (t.obj:GetPivot().Position - root.Position).Magnitude
+			if wanted(t.name) and (not bestDist or dist < bestDist) then best, bestDist = t, dist end
+		end
+		if not best then
+			if manual then Hub:Notify("No matching fish loaded") end
+			return
+		end
+		if bestDist > (stats.Range or 8) then
+			if not S.Warp then
+				if manual then Hub:Notify("Fish is out of range") end
+				return
+			end
+			root.CFrame = CFrame.new(best.obj:GetPivot().Position + Vector3.new(0, 3, 0))
+			task.wait(0.3)
+		end
+		tool:Activate()
+	end
+
+	-- owned spears come from the player data; EquipAsync(name) is what the game's own menu calls
+	local function bestOwned()
+		local data = require(RS.client.legacyControllers.DataController).PlayerDataReplicator
+		local owned = data:TryIndex({"Spears"}) or {}
+		local best, bestPower
+		for name in pairs(owned) do
+			local stats = lib.spears[name]
+			local power = stats and (stats.Power or 0)
+			if power and (not bestPower or power > bestPower) then best, bestPower = name, power end
+		end
+		return best
+	end
+
+	local equipping = false
+	local function holdBest()
+		if equipping then return end
+		equipping = true
+		local ok, err = pcall(function()
+			local name = bestOwned()
+			local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+			if not name then Hub:Notify("You own no spear yet") return end
+			if not hum or LP.Character:FindFirstChild(name) then return end
+			local bag = LP:FindFirstChildOfClass("Backpack")
+			if not bag:FindFirstChild(name) then
+				RS.packages.Net["RF/Spear/EquipAsync"]:InvokeServer(name)
+			end
+			local tool = LP.Character:FindFirstChild(name) or bag:WaitForChild(name, 8)
+			if tool and tool.Parent == bag then hum:EquipTool(tool) end
+		end)
+		equipping = false
+		if not ok then reportErr("[NEXORA] spear equip: " .. tostring(err)) end
+	end
+
+	-- the seller (Kaito, Skycrest) is only reachable once the game has loaded him or the area
+	local function goToSeller()
+		local found
+		for _, word in ipairs({"kaito", "skycrest"}) do
+			for _, d in ipairs(workspace:GetDescendants()) do
+				if (d:IsA("Model") or d:IsA("BasePart")) and string.find(string.lower(d.Name), word, 1, true) then found = d break end
+			end
+			if found then break end
+		end
+		if found then
+			warp(CFrame.new(found:GetPivot().Position + Vector3.new(0, 5, 0)))
+		else
+			Hub:Notify("Spear seller is not loaded: travel to Skycrest first")
+		end
+	end
+
+	Hub:AddTranslations("th", {
+		["Use Best Spear"] = "ใช้หอกที่ดีที่สุด", ["Auto Hold Spear"] = "ถือหอกอัตโนมัติ", ["Go To Spear Seller"] = "วาร์ปไปร้านหอก",
+		["You own no spear yet"] = "ยังไม่มีหอก", ["Spear seller is not loaded: travel to Skycrest first"] = "ร้านหอกยังไม่โหลด ไปที่ Skycrest ก่อน",
+		["Spear"] = "แทงปลา", ["Stab Controls"] = "การแทง", ["Auto Stab"] = "แทงอัตโนมัติ", ["Auto Tap Minigame"] = "กดมินิเกมรัว ๆ", ["Warp To Fish"] = "วาร์ปไปหาปลา",
+		["Stab Once"] = "แทงหนึ่งครั้ง", ["Stab Only Picked"] = "แทงเฉพาะที่เลือก", ["Stab Rarities"] = "เลือกระดับที่จะแทง",
+		["Fish Book"] = "สมุดปลาหอก", ["Refresh Book"] = "โหลดสมุดใหม่", ["Hold your spear first"] = "ถือหอกก่อน",
+		["No matching fish loaded"] = "ไม่เจอปลาที่ต้องการ", ["Fish is out of range"] = "ปลาอยู่นอกระยะ",
+		["Warning: auto stab and warping can get you banned"] = "⚠️ คำเตือน: แทงอัตโนมัติและวาร์ปเสี่ยงโดนแบน",
+	})
+	local tab = Hub:AddTab("Spear")
+	local sec = tab:Section("Stab Controls", true, 1)
+	sec:Label("Warning: auto stab and warping can get you banned")
+	sec:Toggle({Name = "Auto Stab", Default = false, Callback = function(v) S.Auto = v end})
+	sec:Toggle({Name = "Warp To Fish", Default = false, Callback = function(v) S.Warp = v end})
+	sec:Toggle({Name = "Auto Tap Minigame", Default = false, Callback = function(v) S.Tap = v end})
+	sec:Button({Name = "Use Best Spear", Callback = function() task.spawn(holdBest) end})
+	sec:Toggle({Name = "Auto Hold Spear", Default = false, Callback = function(v) S.Hold = v end})
+	sec:Button({Name = "Go To Spear Seller", Callback = function() task.spawn(goToSeller) end})
+	sec:Button({Name = "Stab Once", Callback = function() task.spawn(stab, true) end})
+
+	local pick = tab:Section("Stab Rarities", true, 2)
+	pick:Toggle({Name = "Stab Only Picked", Default = false, Callback = function(v) S.Filter = v end})
+	local seen, rarities = {}, {}
+	for _, info in pairs(fishLib) do
+		local r = type(info) == "table" and info.Rarity
+		if type(r) == "string" and not seen[r] then seen[r] = true; rarities[#rarities + 1] = r end
+	end
+	table.sort(rarities)
+	for _, r in ipairs(rarities) do
+		pick:Toggle({Name = "Stab " .. r, Default = false, Callback = function(v) S.Pick[r] = v or nil end})
+	end
+
+	-- book: pictures of the spear fish met so far (the zones decide which fish can be speared)
+	local bookSec = tab:Section("Fish Book", true, 1)
+	local holder = bookSec:Frame(300, "Fish Book")
+	local grid = Instance.new("ScrollingFrame")
+	grid.Size = UDim2.fromScale(1, 1)
+	grid.BackgroundTransparency = 1
+	grid.BorderSizePixel = 0
+	grid.ScrollBarThickness = 3
+	grid.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	grid.CanvasSize = UDim2.new()
+	grid.Parent = holder
+	local layout = Instance.new("UIGridLayout", grid)
+	layout.CellSize = UDim2.fromOffset(78, 96)
+	layout.CellPadding = UDim2.fromOffset(6, 6)
+	local found = {}
+	local function refreshBook()
+		for _, t in ipairs(targets()) do
+			local name = t.name
+			if not found[name] then
+				local info = type(fishLib[name]) == "table" and fishLib[name] or {}
+				local card = Instance.new("Frame")
+				card.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+				card.Name = name
+				card.Parent = grid
+				Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
+				local image = Instance.new("ImageLabel", card)
+				image.BackgroundTransparency = 1
+				image.Position = UDim2.fromOffset(9, 4)
+				image.Size = UDim2.fromOffset(60, 60)
+				image.ScaleType = Enum.ScaleType.Fit
+				image.Image = type(info.Icon) == "string" and info.Icon or ""
+				local text = Instance.new("TextLabel", card)
+				text.BackgroundTransparency = 1
+				text.Position = UDim2.fromOffset(2, 66)
+				text.Size = UDim2.new(1, -4, 0, 28)
+				text.TextColor3 = Color3.new(1, 1, 1)
+				text.Font = Enum.Font.GothamBold
+				text.TextSize = 10
+				text.TextWrapped = true
+				text.Text = name .. "\n" .. tostring(info.Rarity or "?")
+				found[name] = card
+			end
+		end
+	end
+	bookSec:Button({Name = "Refresh Book", Callback = refreshBook})
+
+	-- minigame: one click = one hit (0.1 s cooldown); clicking while the marker is dimmed costs progress
+	local VIM = game:GetService("VirtualInputManager")
+	task.spawn(function()
+		while Alive do
+			local gui = S.Tap and PlayerGui:FindFirstChild("stab")
+			local bar = gui and gui:FindFirstChild("bar")
+			local marker = bar and bar:FindFirstChild("playerbar")
+			if marker and marker.BackgroundColor3.R > 0.65 then
+				local vp = workspace.CurrentCamera.ViewportSize
+				VIM:SendMouseButtonEvent(vp.X * 0.85, vp.Y * 0.35, 0, true, game, 0)
+				VIM:SendMouseButtonEvent(vp.X * 0.85, vp.Y * 0.35, 0, false, game, 0)
+			end
+			task.wait(0.12)
+		end
+	end)
+
+	task.spawn(function()
+		while Alive do
+			if S.Hold and not heldSpear() then
+				holdBest()
+				local ok, name = pcall(bestOwned)
+				if ok and not name then
+					S.Hold = false
+					goToSeller()
+				end
+			end
+			if S.Auto then
+				local ok, err = pcall(stab, false)
+				if not ok then reportErr("[NEXORA] spear: " .. tostring(err)) task.wait(3) end
+			end
+			pcall(refreshBook)
+			task.wait(1.2)
+		end
+	end)
+	Gui.Destroying:Connect(function() S.Auto, S.Tap, S.Hold = false, false, false end)
+end
+
 -- =============================== SELLING TAB ===============================
 -- Same remotes as the earlier farm: events.Sell sells the held fish, events.selleverything sells all.
 local function buildSelling(Hub)
@@ -2322,7 +2559,6 @@ local function buildSelling(Hub)
 	local LP = LocalPlayer
 	local PlayerGui = LP:WaitForChild("PlayerGui")
 	local events = RS:WaitForChild("events", 3)
-	if not events then return end
 
 	local fishLib = {}
 	pcall(function() fishLib = require(RS.shared.modules.library.fish) end)
@@ -2378,7 +2614,7 @@ local function buildSelling(Hub)
 				end
 			end
 		end)
-		if not ok then warn("[NEXORA] sell: " .. tostring(err)) end
+		if not ok then reportErr("[NEXORA] sell: " .. tostring(err)) end
 		if sold > 0 and held and held.Parent then hum:EquipTool(held) end
 		S.Busy = false
 		if manual or sold > 0 then Hub:Notify("Sold %s", sold) end
@@ -2425,13 +2661,15 @@ local function buildFishing(Hub)
 	local GuiService = game:GetService("GuiService")
 	local LP = LocalPlayer
 	local PlayerGui = LP:WaitForChild("PlayerGui")
-	if not RS:WaitForChild("events", 3) then return end -- not Fisch
 
 	local S = {Freeze = false, Equip = false, Cast = false, Shake = false, Reel = false, Mode = "Perfect", Perfect = 100, Busy = false}
 	Hub:AddTranslations("th", {
 		["Fishing"] = "ตกปลา", ["Freeze Character"] = "ตรึงตัวละคร", ["Auto Equip Rod"] = "หยิบเบ็ดอัตโนมัติ",
 		["Auto Cast"] = "เหวี่ยงอัตโนมัติ", ["Cast Mode"] = "โหมดเหวี่ยง", ["Cast Level (%)"] = "ระดับพลังเหวี่ยง (%)",
-		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ", ["Fast Mode"] = "โหมดเร็ว", ["Cast input did not register"] = "กดเหวี่ยงไม่ติด", ["Cannot read the power bar"] = "อ่านหลอดพลังไม่ได้",
+		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ", ["Fast Mode"] = "โหมดเร็ว", ["Keep Rarities"] = "เลือกระดับที่จะเก็บ", ["Keep Only Picked"] = "ตกเฉพาะที่เลือก",
+		["Risky"] = "⚠️ เสี่ยงสูง", ["Long Reel Bar"] = "หลอดดึงปลายาว (ไม่แนะนำ)",
+		["Warning: very easy to detect, leaving it off is recommended"] = "คำเตือน: ถูกตรวจจับง่ายมาก แนะนำว่าอย่าเปิด",
+		["Long bar is risky: you may get banned"] = "หลอดยาวเสี่ยงโดนแบน", ["Cast input did not register"] = "กดเหวี่ยงไม่ติด", ["Cannot read the power bar"] = "อ่านหลอดพลังไม่ได้",
 		["Rod button not found"] = "ไม่เจอปุ่มเบ็ด",
 	})
 
@@ -2543,12 +2781,22 @@ local function buildFishing(Hub)
 		S.Busy = true
 		task.spawn(function()
 			local ok, err = pcall(press, rod)
-			if not ok then warn("[NEXORA] cast: " .. tostring(err)) end
+			if not ok then reportErr("[NEXORA] cast: " .. tostring(err)) end
 			local t = os.clock() -- free the button as soon as the game registers the line
 			repeat task.wait() until (casted and casted.Value) or os.clock() - t > (S.Fast and 0.5 or 1.2)
 			if not S.Fast then task.wait(0.15) end
 			S.Busy = false
 		end)
+	end
+
+	-- rarity filter: the game names the fish when the reel starts, so an unwanted one is simply not reeled
+	local fishLib, picked = {}, {}
+	pcall(function() fishLib = require(RS.shared.modules.library.fish) end)
+	S.Unwanted = function(active)
+		if not S.Filter or not next(picked) then return false end
+		local fish = active and active.fish
+		local info = fish and fishLib[fish.Name]
+		return type(info) == "table" and not picked[info.Rarity]
 	end
 
 	local rc
@@ -2559,13 +2807,24 @@ local function buildFishing(Hub)
 			rc._NexoraHooked = true
 			local oldIsInBar, oldUpdate = rc.IsInBar, rc.Update
 			rc.IsInBar = function(self, ...)
-				if rc._NexoraState.Reel then return true end
+				local state = rc._NexoraState
+				if state.Unwanted(self) then return false end
+				if state.Reel then return true end
 				return oldIsInBar(self, ...)
 			end
 			rc.Update = function(self, dt)
-				if rc._NexoraState.Reel then self.barPosition = self.fishPosition end
+				local state = rc._NexoraState
+				local function steer()
+					if state.Unwanted(self) then
+						self.barPosition = (self.fishPosition or 0.5) < 0.5 and 1 or 0
+					elseif state.Reel then
+						self.barPosition = self.fishPosition
+					end
+				end
+				steer()
 				local res = oldUpdate(self, dt)
-				if rc._NexoraState.Reel then self.barPosition = self.fishPosition end
+				if state.LongBar and not state.Unwanted(self) then self.barSize = 1 end
+				steer()
 				return res
 			end
 		end
@@ -2574,6 +2833,7 @@ local function buildFishing(Hub)
 	local function reel()
 		local gui = PlayerGui:FindFirstChild("reel")
 		if not gui then return end
+		if rc and rc.ActiveReel and S.Unwanted(rc.ActiveReel) then return end -- let it escape
 		if rc and rc.ActiveReel and rc.ActiveReel.fishPosition then
 			rc.ActiveReel.barPosition = rc.ActiveReel.fishPosition
 		end
@@ -2621,6 +2881,25 @@ local function buildFishing(Hub)
 	local AutoShake = sec:Toggle({Name = "Auto Shake", Default = false, Callback = function(v) S.Shake = v end})
 	local AutoReel = sec:Toggle({Name = "Auto Reel", Default = false, Callback = function(v) S.Reel = v end})
 	Hub.Fishing = {AutoCast, AutoShake, AutoReel}
+	local risky = tab:Section("Risky", true, 1)
+	risky:Label("Warning: very easy to detect, leaving it off is recommended")
+	risky:Toggle({Name = "Long Reel Bar", Default = false, Callback = function(v)
+		S.LongBar = v
+		if v then Hub:Notify("Long bar is risky: you may get banned") end
+	end})
+
+	local keep = tab:Section("Keep Rarities", true, 2)
+	keep:Toggle({Name = "Keep Only Picked", Default = false, Callback = function(v) S.Filter = v end})
+	local seen, rarities = {}, {}
+	for _, info in pairs(fishLib) do
+		local r = type(info) == "table" and info.Rarity
+		if type(r) == "string" and not seen[r] then seen[r] = true; rarities[#rarities + 1] = r end
+	end
+	table.sort(rarities)
+	for _, r in ipairs(rarities) do
+		keep:Toggle({Name = "Keep " .. r, Default = false, Callback = function(v) picked[r] = v or nil end})
+	end
+
 	local quick = Instance.new("TextButton")
 	quick.Name = "QuickCast"
 	quick.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2656,7 +2935,7 @@ local function buildFishing(Hub)
 				if S.Reel then reel() end
 				if S.Cast then startCast(rod) end
 			end)
-			if not ok then warn("[NEXORA] fishing: " .. tostring(err)) task.wait(1) end
+			if not ok then reportErr("[NEXORA] fishing: " .. tostring(err)) task.wait(1) end
 			task.wait()
 		end
 	end)
@@ -3854,31 +4133,35 @@ local function buildMain()
 	buildHome()
 	do
 		local ok, err = pcall(buildFishing, Hub)
-		if not ok then warn("[NEXORA] fishing tab failed: " .. tostring(err)) end
+		if not ok then reportErr("[NEXORA] fishing tab failed: " .. tostring(err)) end
 	end
 	do
 		local ok, err = pcall(buildSelling, Hub)
-		if not ok then warn("[NEXORA] selling tab failed: " .. tostring(err)) end
+		if not ok then reportErr("[NEXORA] selling tab failed: " .. tostring(err)) end
 	end
 	do
 		local ok, err = pcall(buildExtras, Hub)
-		if not ok then warn("[NEXORA] extra tabs failed: " .. tostring(err)) end
+		if not ok then reportErr("[NEXORA] extra tabs failed: " .. tostring(err)) end
 	end
 	do
 		local ok, err = pcall(buildFinder, Hub)
-		if not ok then warn("[NEXORA] search tab failed: " .. tostring(err)) end
+		if not ok then reportErr("[NEXORA] search tab failed: " .. tostring(err)) end
 	end
 	do
 		local ok, err = pcall(buildMore, Hub)
-		if not ok then warn("[NEXORA] extras tab failed: " .. tostring(err)) end
+		if not ok then reportErr("[NEXORA] extras tab failed: " .. tostring(err)) end
 	end
 	do
 		local ok, err = pcall(buildLag, Hub)
-		if not ok then warn("[NEXORA] lag tab failed: " .. tostring(err)) end
+		if not ok then reportErr("[NEXORA] lag tab failed: " .. tostring(err)) end
 	end
 	do
 		local ok, err = pcall(buildClip, Hub)
-		if not ok then warn("[NEXORA] clip tab failed: " .. tostring(err)) end
+		if not ok then reportErr("[NEXORA] clip tab failed: " .. tostring(err)) end
+	end
+	do
+		local ok, err = pcall(buildSpear, Hub)
+		if not ok then reportErr("[NEXORA] spear tab failed: " .. tostring(err)) end
 	end
 
 
@@ -4491,7 +4774,7 @@ local function buildMain()
 			local ok, ids = pcall(find)
 			if not Alive then return end
 			if not ok then
-				warn("[NEXORA] server search failed: " .. tostring(ids))
+				reportErr("[NEXORA] server search failed: " .. tostring(ids))
 				return finish(btn, base, "Search failed")
 			end
 			if type(ids) == "string" then ids = {ids} end
@@ -4685,7 +4968,7 @@ local built, hub = pcall(function()
 end)
 if not built then
 	if Alive then
-		warn("[PremiumHub] failed to build the interface: " .. tostring(hub))
+		reportErr("[PremiumHub] failed to build the interface: " .. tostring(hub))
 		destroyAll()
 	end
 	return
