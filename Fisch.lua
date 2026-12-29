@@ -2,7 +2,9 @@
 	Premium Hub UI  (single file, Luau, client side)
 
 	Flow when the script runs:
-	  Main window: sidebar, search, pages (Home and Settings pinned at the bottom)
+	  1. Loading screen: small logo square with a 1 - 100% counter and a music clip
+	  2. Loading clip (intro1/2/3.pack by the chosen graphics level), then FPS boost
+	  3. Main window: sidebar, search, pages (Home and Settings pinned at the bottom)
 	     Settings holds Location, Language (English / Thai), Graphics, Performance, Window and more.
 	     The logo button at the top right of the screen shows / hides the window.
 
@@ -19,9 +21,10 @@
 
 -- =============================== CONFIG ===============================
 local CONFIG = {
-	HubName = "NEXORA Hub",                       -- shown next to the logo
+	HubName = "NEXORA Hub",                       -- shown next to the logo and on the loading screen
 	Version = "v1.0.0",
-	LogoId = "rbxassetid://86383017875768", -- top-left logo
+	LogoId = "rbxassetid://76668825582999", -- top-left logo
+	LogoImageScale = 0.8,                  -- picture size inside the logo slots (1 = fills the slot, lower = smaller picture)
 	Subtitle = "Premium",                  -- small text next to the version chip
 	DiscordInvite = "https://discord.gg/vHRMNpDsQ4", -- purple Discord button (top of the sidebar): copies this link and tries to open it
 	Theme = "mono",                      -- "violet" (premium purple tint) or "mono" (the original black / white look)
@@ -33,7 +36,7 @@ local CONFIG = {
 	-- Any value may also be a full PNG URL or an "rbxassetid://..." id. Failed icons fall back to a letter badge.
 	Icons = {
 		["Music"] = "music", ["Import Music"] = "download", ["Players"] = "users", ["Avatar"] = "circle-user-round",
-		["Kid Mode"] = "baby", ["Tools"] = "wrench", ["Home"] = "house", ["Fishing"] = "fish", ["Spear"] = "fish", ["Handy Tools"] = "star", ["Less Lag"] = "zap", ["Extras"] = "shield", ["Search Teleport"] = "map-pin", ["Fisch Teleport"] = "map-pin", ["Fisch Player"] = "user", ["Protection"] = "shield",
+		["Kid Mode"] = "baby", ["Fishing"] = "fish", ["Media"] = "star", ["Events"] = "star", ["Rod Finder"] = "fish", ["Santa Event"] = "star", ["NPC Shops"] = "user", ["Pets"] = "star", ["Shop"] = "star", ["Spear"] = "fish", ["Handy Tools"] = "star", ["Less Lag"] = "zap", ["Extras"] = "shield", ["Search Teleport"] = "map-pin", ["Fisch Teleport"] = "map-pin", ["Fisch Player"] = "user", ["Tools"] = "wrench", ["Home"] = "house", ["Protection"] = "shield",
 		["Chat & Spam"] = "message-square", ["Character & Warp"] = "navigation", ["House"] = "house",
 		["Vehicles"] = "car", ["Settings"] = "settings", ["Credits"] = "award", ["Minimize"] = "minimize-2",
 		["FPS"] = "gauge", ["Ping"] = "wifi", ["Time"] = "timer", ["Boost"] = "zap", ["Copy"] = "copy", ["Reset"] = "rotate-ccw",
@@ -55,6 +58,17 @@ local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
+
+-- Logo preload: start downloading the logo the instant the script runs (before the game-loaded wait),
+-- so it is already in the image cache when the loading screen, window and dock button show it.
+task.spawn(function()
+	pcall(function()
+		local probe = Instance.new("ImageLabel")
+		probe.Image = CONFIG.LogoId
+		game:GetService("ContentProvider"):PreloadAsync({probe})
+		probe:Destroy()
+	end)
+end)
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 local LocalPlayer = Players.LocalPlayer
@@ -103,6 +117,8 @@ local State = {
 	quality = QUALITY[CONFIG.DefaultQuality] and CONFIG.DefaultQuality or "Medium",
 	reduceMotion = false,
 	uiScale = 1,
+	sizePreset = "Medium",
+	presets = {Small = {580, 420}, Medium = {680, 470}, Large = {860, 580}},
 	fpsBoost = true,
 	fpsLevel = "Medium",
 	uiOpen = false,
@@ -134,6 +150,9 @@ do
 	local saved = readSettings()
 	local scale = tonumber(saved.uiScale)
 	if scale then State.uiScale = math.clamp(scale, 0.8, 1.2) end
+	if saved.sizePreset == "Auto" or State.presets[saved.sizePreset] then
+		State.sizePreset = saved.sizePreset
+	end
 	if saved.fpsLevel == "Low" or saved.fpsLevel == "Medium" or saved.fpsLevel == "High" then
 		State.fpsLevel = saved.fpsLevel
 	end
@@ -142,6 +161,8 @@ end
 -- every Toggle (unless created with NoSave = true) is listed here so "Save Enabled Features" can store it
 -- and "Auto Load" can switch it back on. The toggle's Name is the key, so keep names unique.
 local ToggleRegistry = {}
+
+
 
 -- =============================== LOCATION (IP based) ===============================
 -- Asks a public IP geolocation service where you are (country, province, city, time zone, coordinates).
@@ -446,6 +467,14 @@ local TRANSLATIONS = {
 		-- server tools / saved features
 		["Server"] = "เซิร์ฟเวอร์",
 		["Utilities"] = "เครื่องมือ",
+		["Menu Size"] = "ขนาดเมนู",
+		["Window Size"] = "ขนาดหน้าต่าง",
+		["PC only. Medium suits most screens."] = "เฉพาะ PC ขนาดกลางเหมาะกับจอส่วนใหญ่",
+		["Small"] = "เล็ก",
+		["Large"] = "ใหญ่",
+		["Auto"] = "อัตโนมัติ",
+		["Reset Size"] = "รีเซ็ตขนาด",
+		["Back to Medium at 1.00 scale."] = "กลับเป็นขนาดกลาง สเกล 1.00",
 		["Saved Features"] = "ฟีเจอร์ที่บันทึก",
 		["Rejoin Server"] = "เข้าเซิร์ฟเวอร์เดิมอีกครั้ง",
 		["Leaves and joins this same server again. If you are alone, a new server is used."] = "ออกแล้วเข้าเซิร์ฟเวอร์เดิมอีกครั้ง ถ้าอยู่คนเดียวจะเข้าเซิร์ฟเวอร์ใหม่แทน",
@@ -932,14 +961,6 @@ local function mountGui()
 	return g
 end
 
--- shows an error on screen as well as in the output window
-local function reportErr(msg)
-	warn(msg)
-	pcall(function()
-		game:GetService("StarterGui"):SetCore("SendNotification", {Title = "NEXORA", Text = string.sub(tostring(msg), 1, 180), Duration = 15})
-	end)
-end
-
 local Gui = mountGui()
 local Alive = true
 local conns = {}
@@ -1140,6 +1161,11 @@ function Page:Section(title, startOpen, column)
 	end
 
 	local sec = {}
+
+	function sec:SetOrder(n) -- fixes the card position inside its column
+		rec.Order = n
+		card.LayoutOrder = n
+	end
 
 	function sec:IsOpen() return open end
 
@@ -1398,42 +1424,56 @@ function Page:Section(title, startOpen, column)
 	return sec
 end
 
--- black-and-white destination card: outline, arrow and a press effect
-local function styleCard(button)
-	local TweenService = game:GetService("TweenService")
-	button.AutoButtonColor = false
-	button.BackgroundColor3 = Color3.fromRGB(24, 24, 24) -- no gradient: it would tint the text too
-	button.TextColor3 = Color3.new(1, 1, 1)
-	button.Font = Enum.Font.GothamBold
-	button.TextSize = 12
-	button.TextXAlignment = Enum.TextXAlignment.Left
-	button.TextTruncate = Enum.TextTruncate.AtEnd
-	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 10)
-	local line = Instance.new("UIStroke", button)
-	line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	line.Color = Color3.fromRGB(110, 110, 110)
-	local pad = Instance.new("UIPadding", button)
-	pad.PaddingLeft = UDim.new(0, 10)
-	pad.PaddingRight = UDim.new(0, 20)
-	local arrow = Instance.new("TextLabel", button)
-	arrow.BackgroundTransparency = 1
-	arrow.AnchorPoint = Vector2.new(1, 0.5)
-	arrow.Position = UDim2.new(1, 15, 0.5, 0)
-	arrow.Size = UDim2.fromOffset(14, 14)
-	arrow.Font = Enum.Font.GothamBold
-	arrow.TextSize = 14
-	arrow.TextColor3 = Color3.new(1, 1, 1)
-	arrow.Text = "›"
-	local scale = Instance.new("UIScale", button)
-	button.Activated:Connect(function()
-		line.Color = Color3.new(1, 1, 1)
-		scale.Scale = 0.93
-		TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back), {Scale = 1}):Play()
-		TweenService:Create(line, TweenInfo.new(0.6), {Color = Color3.fromRGB(110, 110, 110)}):Play()
+local function reportErr(msg)
+	warn(msg)
+	pcall(function()
+		game:GetService("StarterGui"):SetCore("SendNotification", {Title = "NEXORA", Text = string.sub(tostring(msg), 1, 180), Duration = 15})
 	end)
 end
 
--- search field placed at the top of a card list
+local warping = false
+-- destination card: outline, side stripe, press effect
+local function styleCard(button)
+	local TweenService = game:GetService("TweenService")
+	button.AutoButtonColor = false
+	button.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+	button.TextColor3 = Color3.new(1, 1, 1)
+	button.Font = Enum.Font.GothamBold
+	button.TextSize = 12
+	button.TextWrapped = true
+	button.TextXAlignment = Enum.TextXAlignment.Left
+	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 10)
+	local line = Instance.new("UIStroke", button)
+	line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	line.Color = Color3.fromRGB(90, 90, 90)
+	local pad = Instance.new("UIPadding", button)
+	pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 14), UDim.new(0, 6)
+	local stripe = Instance.new("Frame", button)
+	stripe.BorderSizePixel = 0
+	stripe.BackgroundColor3 = Color3.new(1, 1, 1)
+	stripe.Position = UDim2.new(0, -9, 0.2, 0)
+	stripe.Size = UDim2.new(0, 3, 0.6, 0)
+	local scale = Instance.new("UIScale", button)
+	button.ClipsDescendants = true
+	button.Activated:Connect(function()
+		local ripple = Instance.new("Frame", button)
+		ripple.AnchorPoint = Vector2.new(0.5, 0.5)
+		ripple.Position = UDim2.new(0.5, 0, 0.5, 0)
+		ripple.Size = UDim2.fromOffset(0, 0)
+		ripple.BackgroundColor3 = Color3.new(1, 1, 1)
+		ripple.BackgroundTransparency = 0.6
+		ripple.BorderSizePixel = 0
+		Instance.new("UICorner", ripple).CornerRadius = UDim.new(1, 0)
+		TweenService:Create(ripple, TweenInfo.new(0.5), {Size = UDim2.fromOffset(220, 220), BackgroundTransparency = 1}):Play()
+		task.delay(0.55, function() ripple:Destroy() end)
+		scale.Scale = 0.93
+		line.Color = Color3.new(1, 1, 1)
+		TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back), {Scale = 1}):Play()
+		TweenService:Create(line, TweenInfo.new(0.6), {Color = Color3.fromRGB(90, 90, 90)}):Play()
+	end)
+end
+
+-- search field above a card list
 local function searchBox(holder, onChange)
 	local box = Instance.new("TextBox")
 	box.Size = UDim2.new(1, -4, 0, 34)
@@ -1447,44 +1487,171 @@ local function searchBox(holder, onChange)
 	box.TextSize = 13
 	box.Parent = holder
 	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
-	local line = Instance.new("UIStroke", box)
-	line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	line.Color = Color3.fromRGB(110, 110, 110)
 	box:GetPropertyChangedSignal("Text"):Connect(function() onChange(string.lower(box.Text)) end)
-	return box
 end
 
--- teleport with a short black fade and title
-local warping = false
-local function warp(cf)
-	if warping then return end
-	warping = true
+local RARITY_STYLE = {
+	{"Trash", 130, 130, 130}, {"Common", 225, 225, 225}, {"Uncommon", 110, 220, 110}, {"Unusual", 80, 215, 200},
+	{"Rare", 80, 150, 255}, {"Legendary", 255, 190, 40}, {"Mythical", 255, 75, 110}, {"Exotic", 255, 120, 230},
+	{"Secret", 60, 255, 170}, {"Relic", 215, 150, 90}, {"Fragmented", 170, 130, 255}, {"Gemstone", 120, 235, 255},
+	{"Limited", 255, 140, 60}, {"Apex", 255, 60, 60}, {"Extinct", 190, 170, 140}, {"Special", 200, 110, 255},
+	{"Cataclysmic", 255, 90, 20},
+}
+-- rarity picker: a pop-up with coloured cards, applied only when confirmed
+local function rarityPicker(tab, title, column, fishLib, picked)
 	local TweenService = game:GetService("TweenService")
-	local cover = Instance.new("TextLabel")
-	cover.Size = UDim2.new(1, 0, 1, 200)
-	cover.Position = UDim2.fromOffset(0, -100)
-	cover.BackgroundColor3 = Color3.new()
-	cover.BackgroundTransparency = 1
-	cover.TextTransparency = 1
-	cover.TextColor3 = Color3.new(1, 1, 1)
-	cover.Font = Enum.Font.GothamBlack
-	cover.TextSize = 34
-	cover.Text = "N E X O R A"
-	cover.ZIndex = 100
-	cover.Parent = Gui
-	local function fade(alpha, seconds)
-		TweenService:Create(cover, TweenInfo.new(seconds), {BackgroundTransparency = alpha, TextTransparency = alpha}):Play()
-		task.wait(seconds)
+	local rank, color = {}, {}
+	for i, r in ipairs(RARITY_STYLE) do rank[r[1]] = i; color[r[1]] = Color3.fromRGB(r[2], r[3], r[4]) end
+	local seen, list = {}, {}
+	for _, info in pairs(fishLib) do
+		local r = type(info) == "table" and info.Rarity
+		if type(r) == "string" and not seen[r] then seen[r] = true; list[#list + 1] = r end
 	end
-	pcall(function()
-		fade(0, 0.25)
-		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-		if root then root.CFrame = cf end
-		task.wait(0.25)
-		fade(1, 0.35)
+	table.sort(list, function(a, b)
+		local x, y = rank[a] or 1000, rank[b] or 1000
+		if x == y then return a < b end
+		return x < y
 	end)
-	cover:Destroy()
-	warping = false
+	local function make(class, parent, props)
+		local o = Instance.new(class)
+		for k, v in pairs(props) do o[k] = v end
+		o.Parent = parent
+		return o
+	end
+	local function round(o, r) make("UICorner", o, {CornerRadius = UDim.new(0, r or 12)}) end
+	local function button(parent, text, props)
+		local b = make("TextButton", parent, {Text = text, Font = Enum.Font.GothamBold, TextSize = 13, AutoButtonColor = false,
+			BackgroundColor3 = Color3.fromRGB(28, 28, 28), TextColor3 = Color3.new(1, 1, 1), ZIndex = 202})
+		for k, v in pairs(props or {}) do b[k] = v end
+		round(b, 10)
+		return b
+	end
+
+	local opener = button(tab:Section(title, true, column):Frame(44, title), "◆ เลือกระดับ", {Size = UDim2.new(1, -4, 0, 40), ZIndex = 1})
+	local function summary()
+		local n = 0
+		for _ in pairs(picked) do n = n + 1 end
+		opener.Text = n == 0 and "◆ เลือกระดับ" or ("◆ เลือกแล้ว " .. n .. " ระดับ")
+	end
+
+	opener.Activated:Connect(function()
+		local temp = {}
+		for r, v in pairs(picked) do temp[r] = v end
+		local shade = make("TextButton", Gui, {Size = UDim2.new(1, 0, 1, 200), Position = UDim2.fromOffset(0, -100), BackgroundColor3 = Color3.new(),
+			BackgroundTransparency = 0.35, Text = "", AutoButtonColor = false, Modal = true, ZIndex = 200})
+		local panel = make("Frame", Gui, {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(330, 290),
+			BackgroundColor3 = Color3.fromRGB(14, 14, 14), ZIndex = 201})
+		round(panel, 18)
+		make("UIStroke", panel, {Color = Color3.fromRGB(150, 150, 150)})
+		local scale = make("UIScale", panel, {Scale = 0.7})
+		TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back), {Scale = 1}):Play()
+		make("TextLabel", panel, {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40), Text = "เลือกระดับ / RARITY", Font = Enum.Font.GothamBlack,
+			TextSize = 16, TextColor3 = Color3.new(1, 1, 1), ZIndex = 202})
+		local grid = make("ScrollingFrame", panel, {Position = UDim2.fromOffset(12, 42), Size = UDim2.new(1, -24, 1, -96), BackgroundTransparency = 1,
+			BorderSizePixel = 0, ScrollBarThickness = 3, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ZIndex = 202})
+		make("UIGridLayout", grid, {CellSize = UDim2.new(0.5, -8, 0, 38), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder})
+		make("UIPadding", grid, {PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2)})
+		for i, r in ipairs(list) do
+			local tint = color[r] or Color3.new(1, 1, 1)
+			local chip = button(grid, r, {LayoutOrder = i, TextColor3 = tint})
+			local line = make("UIStroke", chip, {ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
+			local function paint()
+				local on = temp[r] == true
+				chip.Text = on and ("✓ " .. r) or r
+				chip.BackgroundColor3 = on and tint:Lerp(Color3.new(), 0.75) or Color3.fromRGB(28, 28, 28)
+				line.Color = on and tint or Color3.fromRGB(70, 70, 70)
+				line.Thickness = on and 2 or 1
+			end
+			paint()
+			chip.Activated:Connect(function() temp[r] = not temp[r] or nil; paint() end)
+		end
+		local function close()
+			shade:Destroy()
+			panel:Destroy()
+		end
+		local cancel = button(panel, "ยกเลิก", {Position = UDim2.new(0, 12, 1, -46), Size = UDim2.new(0.35, 0, 0, 34)})
+		local confirm = button(panel, "ยืนยัน ✓", {Position = UDim2.new(0.35, 22, 1, -46), Size = UDim2.new(0.65, -34, 0, 34),
+			BackgroundColor3 = Color3.new(1, 1, 1), TextColor3 = Color3.new()})
+		cancel.Activated:Connect(close)
+		confirm.Activated:Connect(function()
+			table.clear(picked)
+			for r, v in pairs(temp) do picked[r] = v end
+			summary()
+			close()
+		end)
+	end)
+	summary()
+end
+
+-- travel to a destination: instant warp, fly through walls, or fly high over the map
+local Travel = {Mode = "Warp", Speed = 120, Token = 0}
+local function burst(position)
+	local TweenService = game:GetService("TweenService")
+	local ring = Instance.new("Part")
+	ring.Shape = Enum.PartType.Ball
+	ring.Anchored, ring.CanCollide, ring.CanQuery, ring.CanTouch = true, false, false, false
+	ring.Material = Enum.Material.ForceField
+	ring.Color = Color3.new(1, 1, 1)
+	ring.Size = Vector3.new(2, 2, 2)
+	ring.Position = position
+	ring.Parent = workspace
+	TweenService:Create(ring, TweenInfo.new(0.7, Enum.EasingStyle.Quart), {Size = Vector3.new(22, 22, 22), Transparency = 1}):Play()
+	task.delay(0.75, function() ring:Destroy() end)
+end
+
+local function warp(cf)
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	Travel.Token = Travel.Token + 1 -- a new press replaces the trip in progress
+	local token = Travel.Token
+	burst(root.Position)
+	if Travel.Mode == "Warp" then
+		root.Anchored = false
+		root.CFrame = cf
+		burst(cf.Position)
+		return
+	end
+
+	local RunService = game:GetService("RunService")
+	local solid = {}
+	local noclip = RunService.Stepped:Connect(function()
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") and part.CanCollide then solid[part] = true; part.CanCollide = false end
+		end
+	end)
+	local function glide(goal)
+		while token == Travel.Token and root.Parent do
+			local offset = goal - root.Position
+			local step = Travel.Speed * RunService.Heartbeat:Wait()
+			if offset.Magnitude <= step then root.CFrame = CFrame.new(goal) return true end
+			root.CFrame = CFrame.new(root.Position + offset.Unit * step)
+		end
+		return false
+	end
+	local ok, err = pcall(function()
+		root.Anchored = true
+		local goal = cf.Position
+		if Travel.Mode == "Fly high" then
+			local height = math.max(root.Position.Y, goal.Y) + 160
+			if not glide(Vector3.new(root.Position.X, height, root.Position.Z)) then return end
+			if not glide(Vector3.new(goal.X, height, goal.Z)) then return end
+		end
+		if glide(goal) then
+			root.CFrame = cf
+			burst(goal)
+		end
+	end)
+	noclip:Disconnect()
+	if token == Travel.Token and root.Parent then -- the newest trip cleans up
+		root.Anchored = false
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") and (part.Name == "HumanoidRootPart" or part.Name == "UpperTorso" or part.Name == "LowerTorso" or part.Name == "Torso" or part.Name == "Head") then
+				part.CanCollide = true
+			end
+		end
+	end
+	if not ok then reportErr("[NEXORA] travel: " .. tostring(err)) end
 end
 
 -- ====================== TELEPORT + PLAYER TABS ======================
@@ -1685,6 +1852,15 @@ local function buildExtras(Hub)
 	-- Teleport tab
 	local tp = Hub:AddTab("Fisch Teleport")
 	Hub.TeleportTab = tp
+	Hub:AddTranslations("th", {["Travel Style"] = "วิธีเดินทาง", ["Travel Mode"] = "เลือกวิธีไป", ["Fly Speed"] = "ความเร็วลอย", ["Stop Flying"] = "หยุดลอย"})
+	local travelSec = tp:Section("Travel Style", true, 1)
+	travelSec:Dropdown({Name = "Travel Mode", Options = {"Warp", "Fly through", "Fly high"}, Default = Travel.Mode, Callback = function(v) Travel.Mode = v end})
+	travelSec:Slider({Name = "Fly Speed", Min = 40, Max = 300, Step = 10, Default = Travel.Speed, Callback = function(v) Travel.Speed = tonumber(v) or 120 end})
+	travelSec:Button({Name = "Stop Flying", Callback = function()
+		Travel.Token = Travel.Token + 1
+		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if root then root.Anchored = false end
+	end})
 
 	local holder = tp:Section("Islands", true, 1):Frame(330, "Islands")
 	local grid = Instance.new("ScrollingFrame")
@@ -1697,7 +1873,7 @@ local function buildExtras(Hub)
 	grid.CanvasSize = UDim2.new()
 	grid.Parent = holder
 	local layout = Instance.new("UIGridLayout", grid)
-	layout.CellSize = UDim2.new(0.5, -6, 0, 40)
+	layout.CellSize = UDim2.new(0.5, -6, 0, 112)
 	layout.CellPadding = UDim2.fromOffset(6, 6)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	local pad = Instance.new("UIPadding", grid) -- room for the card outlines
@@ -1706,6 +1882,41 @@ local function buildExtras(Hub)
 	for _, name in ipairs(IslandNames) do stops[#stops + 1] = name end
 	stops[#stops + 1] = "Fish Merchant"
 	stops[#stops + 1] = "Enchant Room"
+	local previews = {}
+	-- picture of each place, built from the parts the game has loaded there
+	local function preview(entry)
+		if entry.view then entry.view:Destroy() end
+		local ok, parts = pcall(workspace.GetPartBoundsInBox, workspace, CFrame.new(entry.pos), Vector3.new(180, 140, 180))
+		if not ok or #parts < 5 then return end
+		local view = Instance.new("ViewportFrame", entry.card)
+		view.BackgroundTransparency = 1
+		view.Position = UDim2.fromOffset(-8, 4)
+		view.Size = UDim2.new(1, 4, 1, -26)
+		entry.view = view
+		local used = 0
+		for _, part in ipairs(parts) do
+			if used >= 180 then break end
+			if part.Transparency < 0.9 and part.Size.Magnitude > 4 then
+				local copy = part:Clone()
+				if copy then
+					for _, child in ipairs(copy:GetChildren()) do
+						if not child:IsA("SpecialMesh") then child:Destroy() end
+					end
+					copy.Parent = view
+					used = used + 1
+				end
+			end
+		end
+		local camera = Instance.new("Camera", view)
+		camera.CFrame = CFrame.lookAt(entry.pos + Vector3.new(120, 90, 120), entry.pos)
+		view.CurrentCamera = camera
+	end
+	local function drawAll()
+		for _, entry in ipairs(previews) do
+			pcall(preview, entry)
+			task.wait()
+		end
+	end
 	for order, name in ipairs(stops) do
 		local card = Instance.new("TextButton")
 		card.LayoutOrder = order
@@ -1713,7 +1924,13 @@ local function buildExtras(Hub)
 		styleCard(card)
 		card.Parent = grid
 		card.Activated:Connect(function() teleportTo(IslandData[name]) end)
+		card.TextYAlignment = Enum.TextYAlignment.Bottom
+		local data = IslandData[name]
+		if data and data.pos then previews[#previews + 1] = {card = card, pos = data.pos} end
 	end
+	tp:Section("Island Pictures", true, 1):Button({Name = "Load Pictures", Callback = function() task.spawn(drawAll) end})
+	Hub:AddTranslations("th", {["Island Pictures"] = "ภาพเกาะ", ["Load Pictures"] = "โหลดภาพเกาะ"})
+	task.spawn(drawAll)
 	searchBox(holder, function(query)
 		for _, card in ipairs(grid:GetChildren()) do
 			if card:IsA("TextButton") then card.Visible = string.find(string.lower(card.Text), query, 1, true) ~= nil end
@@ -1813,8 +2030,8 @@ local function buildFinder(Hub)
 	end
 
 	local function add(list, name, pos)
-		local key = name
-		local n = 1
+		if not pos then return end
+		local key, n = name, 1
 		while list[key] and (list[key] - pos).Magnitude > 25 do
 			n = n + 1
 			key = name .. " (" .. n .. ")"
@@ -1866,7 +2083,12 @@ local function buildFinder(Hub)
 		scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 		scroll.CanvasSize = UDim2.new()
 		scroll.Parent = holder
-		Instance.new("UIListLayout", scroll).Padding = UDim.new(0, 4)
+		local layout = Instance.new("UIGridLayout", scroll)
+		layout.CellSize = UDim2.new(0.5, -6, 0, 48)
+		layout.CellPadding = UDim2.fromOffset(6, 6)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		local inset = Instance.new("UIPadding", scroll)
+		inset.PaddingTop, inset.PaddingLeft = UDim.new(0, 2), UDim.new(0, 2)
 
 		local query = ""
 		local function filter()
@@ -1883,11 +2105,13 @@ local function buildFinder(Hub)
 			local names = {}
 			for name in pairs(list) do names[#names + 1] = name end
 			table.sort(names)
-			for _, name in ipairs(names) do
+			for order, name in ipairs(names) do
 				local b = Instance.new("TextButton")
 				b.Size = UDim2.new(1, -8, 0, 36)
 				styleCard(b)
-				b.Text = name
+				local me = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+				b.LayoutOrder = order
+				b.Text = me and (name .. "\n" .. math.floor((list[name] - me.Position).Magnitude) .. " m") or name
 				b.Parent = scroll
 				b.Activated:Connect(function()
 					local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -1906,9 +2130,6 @@ local function buildFinder(Hub)
 		searchList("Areas", areas, 1), searchList("Zones", zones, 2),
 		searchList("Spawns", spawns, 1), searchList("NPCs", npcs, 2),
 	}
-	for _, refresh in ipairs(lists) do refresh() end
-		Hub:Notify("Map scan finished")
-	end
 
 	for _, refresh in ipairs(lists) do refresh() end
 end
@@ -1934,7 +2155,8 @@ local function buildMore(Hub)
 	local E = {Zones = false, NPCs = false, Players = false, Range = 2000}
 	local marks = {}
 	local function mark(target, label, color, seen)
-		local part = target:IsA("BasePart") and target or target:FindFirstChild("HumanoidRootPart") or target.PrimaryPart or target:FindFirstChildWhichIsA("BasePart")
+		local part = target:IsA("BasePart") and target or target:FindFirstChild("HumanoidRootPart")
+			or (target:IsA("Model") and target.PrimaryPart) or target:FindFirstChildWhichIsA("BasePart", true)
 		local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
 		if not part or not root then return end
 		local dist = (part.Position - root.Position).Magnitude
@@ -1979,7 +2201,9 @@ local function buildMore(Hub)
 			local world = workspace:FindFirstChild("world")
 			local folder = world and world:FindFirstChild("npcs")
 			if folder then
-				for _, n in ipairs(folder:GetChildren()) do mark(n, n.Name, Color3.fromRGB(255, 220, 90), seen) end
+				for _, n in ipairs(folder:GetChildren()) do
+					for _, one in ipairs(n:IsA("Folder") and n:GetChildren() or {n}) do mark(one, one.Name, Color3.fromRGB(255, 220, 90), seen) end
+				end
 			end
 		end
 		for part, m in pairs(marks) do
@@ -2211,7 +2435,7 @@ local function buildClip(Hub)
 	local HttpService = game:GetService("HttpService")
 	local LP = LocalPlayer
 	local PlayerGui = LP:WaitForChild("PlayerGui")
-	local S = {Ping = false, Notify = false, HideUI = false, Hook = tostring(readSettings().webhook or ""), Send = false}
+	local S = {HookThai = true, Ping = false, Notify = false, HideUI = false, Hook = tostring(readSettings().webhook or ""), Send = false}
 	local fishLib, conns, hidden = {}, {}, {}
 	pcall(function() fishLib = require(RS.shared.modules.library.fish) end)
 
@@ -2235,7 +2459,9 @@ local function buildClip(Hub)
 		if S.Send and send and string.find(S.Hook, "^https://discord%.com/api/webhooks/") then
 			task.spawn(function()
 				pcall(send, {Url = S.Hook, Method = "POST", Headers = {["Content-Type"] = "application/json"},
-					Body = HttpService:JSONEncode({content = "NEXORA: " .. text})})
+					Body = HttpService:JSONEncode({content = S.HookThai
+						and ("NEXORA: " .. LP.Name .. " ตกได้ " .. tool.Name .. " · ระดับ " .. tostring(info.Rarity))
+						or ("NEXORA: " .. LP.Name .. " caught " .. tool.Name .. " · " .. tostring(info.Rarity))})})
 			end)
 		end
 	end
@@ -2254,7 +2480,7 @@ local function buildClip(Hub)
 		["Handy Tools"] = "เครื่องมือเสริม", ["Helpers"] = "ตัวช่วย", ["Show Real Ping"] = "แสดงปิง",
 		["Fish Notification"] = "แจ้งเตือนได้ปลา", ["Hide Minigame UI"] = "ซ่อนหน้าจอมินิเกม", ["Cancel Fishing"] = "ยกเลิกการตกปลา",
 		["Instant Respawn"] = "รีเซ็ตตัวละคร", ["Teleport To Player"] = "วาร์ปหาผู้เล่น", ["Player Name"] = "ชื่อผู้เล่น",
-		["Teleport"] = "วาร์ป", ["Webhook"] = "เว็บฮุค Discord", ["Webhook URL"] = "ลิงก์เว็บฮุค", ["Send Catches"] = "ส่งปลาที่ได้",
+		["Teleport"] = "วาร์ป", ["Report Language"] = "ภาษาที่รายงาน", ["Webhook"] = "เว็บฮุค Discord", ["Webhook URL"] = "ลิงก์เว็บฮุค", ["Send Catches"] = "ส่งปลาที่ได้",
 		["Got fish: %s"] = "ได้ปลา: %s", ["Player not found"] = "ไม่เจอผู้เล่น",
 	})
 	local tab = Hub:AddTab("Handy Tools")
@@ -2296,6 +2522,7 @@ local function buildClip(Hub)
 
 	local w = tab:Section("Webhook", true, 2)
 	w:Input({Name = "Webhook URL", Placeholder = "https://discord.com/api/webhooks/...", Default = S.Hook, Callback = function(v) S.Hook = v; saveSetting("webhook", v) end})
+	w:Dropdown({Name = "Report Language", Options = {"ไทย", "English"}, Default = "ไทย", Callback = function(v) S.HookThai = v == "ไทย" end})
 	w:Toggle({Name = "Send Catches", Default = false, Callback = function(v) S.Send = v end})
 
 	task.spawn(function()
@@ -2320,6 +2547,7 @@ local function buildClip(Hub)
 	end)
 end
 
+-- rarity chips, shared by fishing and spear: same order, each in its rarity colour
 -- ============================== SPEAR TAB ==============================
 -- Stabbing uses the spear's own Activated handler (Tool:Activate), so the game builds the request itself.
 local function buildSpear(Hub)
@@ -2421,24 +2649,46 @@ local function buildSpear(Hub)
 		if not ok then reportErr("[NEXORA] spear equip: " .. tostring(err)) end
 	end
 
-	-- the seller (Kaito, Skycrest) is only reachable once the game has loaded him or the area
-	local function goToSeller()
-		local found
-		for _, word in ipairs({"kaito", "skycrest"}) do
-			for _, d in ipairs(workspace:GetDescendants()) do
-				if (d:IsA("Model") or d:IsA("BasePart")) and string.find(string.lower(d.Name), word, 1, true) then found = d break end
-			end
-			if found then break end
+	local function coins()
+		local data = require(RS.client.modules.legacyLocalPlayerData).fetch()
+		return data.Stats.coins.Value
+	end
+
+	local function cheapestSpear()
+		local name, price
+		for spear, stats in pairs(lib.spears) do
+			local p = type(stats) == "table" and stats.Price
+			local coinShop = not string.find(tostring(stats.Hint or ""), "Peppermint")
+			if type(p) == "number" and p > 0 and coinShop and (not price or p < price) then name, price = spear, p end
 		end
-		if found then
-			warp(CFrame.new(found:GetPivot().Position + Vector3.new(0, 5, 0)))
-		else
-			Hub:Notify("Spear seller is not loaded: travel to Skycrest first")
-		end
+		return name, price
+	end
+
+	local buying = false
+	local function buyCheapest()
+		if buying then return end
+		buying = true
+		local conn
+		local ok, err = pcall(function()
+			local name, price = cheapestSpear()
+			if not name then return end
+			local data = require(RS.client.legacyControllers.DataController).PlayerDataReplicator
+			if (data:TryIndex({"Spears"}) or {})[name] then Hub:Notify("You already own %s", name) return end
+			local have = coins()
+			if have < price then Hub:Notify("Not enough money: need %s C$", price) return end
+
+			if Hub.BuyItem then Hub.BuyItem({name = name, price = price, tries = {"Spear"}}) end
+		end)
+		if conn then conn:Disconnect() end
+		buying = false
+		if not ok then reportErr("[NEXORA] spear buy: " .. tostring(err)) end
 	end
 
 	Hub:AddTranslations("th", {
-		["Use Best Spear"] = "ใช้หอกที่ดีที่สุด", ["Auto Hold Spear"] = "ถือหอกอัตโนมัติ", ["Go To Spear Seller"] = "วาร์ปไปร้านหอก",
+		["Use Best Spear"] = "ใช้หอกที่ดีที่สุด", ["Auto Hold Spear"] = "ถือหอกอัตโนมัติ", ["Buy Cheapest Spear"] = "วาร์ปไปซื้อหอกถูกสุด", ["You already own %s"] = "มี %s อยู่แล้ว",
+		["Not enough money: need %s C$"] = "เงินไม่พอ ต้องมี %s C$", ["Spear stand is not loaded: go near the spear shop first"] = "ยังไม่เจอแผงขายหอก เดินไปใกล้ร้านก่อน",
+		["Press the shop button, it will confirm for you"] = "กดปุ่มที่ร้าน เดี๋ยวยืนยันให้", ["Purchase sent: %s"] = "สั่งซื้อแล้ว: %s",
+		["The shop did not answer"] = "ร้านไม่ตอบ", ["Keep Filter"] = "ตัวกรองตกปลา", ["Rarity List"] = "ระดับที่จะแทง",
 		["You own no spear yet"] = "ยังไม่มีหอก", ["Spear seller is not loaded: travel to Skycrest first"] = "ร้านหอกยังไม่โหลด ไปที่ Skycrest ก่อน",
 		["Spear"] = "แทงปลา", ["Stab Controls"] = "การแทง", ["Auto Stab"] = "แทงอัตโนมัติ", ["Auto Tap Minigame"] = "กดมินิเกมรัว ๆ", ["Warp To Fish"] = "วาร์ปไปหาปลา",
 		["Stab Once"] = "แทงหนึ่งครั้ง", ["Stab Only Picked"] = "แทงเฉพาะที่เลือก", ["Stab Rarities"] = "เลือกระดับที่จะแทง",
@@ -2454,66 +2704,12 @@ local function buildSpear(Hub)
 	sec:Toggle({Name = "Auto Tap Minigame", Default = false, Callback = function(v) S.Tap = v end})
 	sec:Button({Name = "Use Best Spear", Callback = function() task.spawn(holdBest) end})
 	sec:Toggle({Name = "Auto Hold Spear", Default = false, Callback = function(v) S.Hold = v end})
-	sec:Button({Name = "Go To Spear Seller", Callback = function() task.spawn(goToSeller) end})
+	sec:Button({Name = "Buy Cheapest Spear", Callback = function() task.spawn(buyCheapest) end})
 	sec:Button({Name = "Stab Once", Callback = function() task.spawn(stab, true) end})
 
 	local pick = tab:Section("Stab Rarities", true, 2)
 	pick:Toggle({Name = "Stab Only Picked", Default = false, Callback = function(v) S.Filter = v end})
-	local seen, rarities = {}, {}
-	for _, info in pairs(fishLib) do
-		local r = type(info) == "table" and info.Rarity
-		if type(r) == "string" and not seen[r] then seen[r] = true; rarities[#rarities + 1] = r end
-	end
-	table.sort(rarities)
-	for _, r in ipairs(rarities) do
-		pick:Toggle({Name = "Stab " .. r, Default = false, Callback = function(v) S.Pick[r] = v or nil end})
-	end
-
-	-- book: pictures of the spear fish met so far (the zones decide which fish can be speared)
-	local bookSec = tab:Section("Fish Book", true, 1)
-	local holder = bookSec:Frame(300, "Fish Book")
-	local grid = Instance.new("ScrollingFrame")
-	grid.Size = UDim2.fromScale(1, 1)
-	grid.BackgroundTransparency = 1
-	grid.BorderSizePixel = 0
-	grid.ScrollBarThickness = 3
-	grid.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	grid.CanvasSize = UDim2.new()
-	grid.Parent = holder
-	local layout = Instance.new("UIGridLayout", grid)
-	layout.CellSize = UDim2.fromOffset(78, 96)
-	layout.CellPadding = UDim2.fromOffset(6, 6)
-	local found = {}
-	local function refreshBook()
-		for _, t in ipairs(targets()) do
-			local name = t.name
-			if not found[name] then
-				local info = type(fishLib[name]) == "table" and fishLib[name] or {}
-				local card = Instance.new("Frame")
-				card.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
-				card.Name = name
-				card.Parent = grid
-				Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
-				local image = Instance.new("ImageLabel", card)
-				image.BackgroundTransparency = 1
-				image.Position = UDim2.fromOffset(9, 4)
-				image.Size = UDim2.fromOffset(60, 60)
-				image.ScaleType = Enum.ScaleType.Fit
-				image.Image = type(info.Icon) == "string" and info.Icon or ""
-				local text = Instance.new("TextLabel", card)
-				text.BackgroundTransparency = 1
-				text.Position = UDim2.fromOffset(2, 66)
-				text.Size = UDim2.new(1, -4, 0, 28)
-				text.TextColor3 = Color3.new(1, 1, 1)
-				text.Font = Enum.Font.GothamBold
-				text.TextSize = 10
-				text.TextWrapped = true
-				text.Text = name .. "\n" .. tostring(info.Rarity or "?")
-				found[name] = card
-			end
-		end
-	end
-	bookSec:Button({Name = "Refresh Book", Callback = refreshBook})
+	rarityPicker(tab, "Rarity List", 2, fishLib, S.Pick)
 
 	-- minigame: one click = one hit (0.1 s cooldown); clicking while the marker is dimmed costs progress
 	local VIM = game:GetService("VirtualInputManager")
@@ -2538,18 +2734,532 @@ local function buildSpear(Hub)
 				local ok, name = pcall(bestOwned)
 				if ok and not name then
 					S.Hold = false
-					goToSeller()
+					buyCheapest()
 				end
 			end
 			if S.Auto then
 				local ok, err = pcall(stab, false)
 				if not ok then reportErr("[NEXORA] spear: " .. tostring(err)) task.wait(3) end
 			end
-			pcall(refreshBook)
 			task.wait(1.2)
 		end
 	end)
 	Gui.Destroying:Connect(function() S.Auto, S.Tap, S.Hold = false, false, false end)
+end
+
+-- =============================== SHOP TAB ===============================
+-- Items, prices, icons and level requirements are read from the game's own libraries.
+local function buildShop(Hub)
+	local RS = game:GetService("ReplicatedStorage")
+	local LP = LocalPlayer
+	local library = RS.shared.modules.library
+
+	local function stat(name)
+		local ok, v = pcall(function()
+			return require(RS.client.modules.legacyLocalPlayerData).fetch().Stats[name].Value
+		end)
+		return ok and v or nil
+	end
+
+	local function goods(module, match)
+		local ok, data = pcall(require, library:FindFirstChild(module))
+		local out = {}
+		for name, info in pairs(ok and data or {}) do
+			if type(info) == "table" and type(info.Price) == "number" and info.Price > 0 and info.Price < math.huge
+				and not info.Unpurchasable and not info.LocalCurrency and (not match or string.find(name, match, 1, true)) then
+				out[#out + 1] = {name = name, price = info.Price, icon = info.Icon,
+					level = info.LevelRequirement or info.PlayerLevelRequirement}
+			end
+		end
+		table.sort(out, function(a, b) return a.price < b.price end)
+		return out
+	end
+
+	-- category names the game itself sent when a shop prompt was opened are remembered and tried first
+	local learned = readSettings().buyKinds
+	learned = type(learned) == "table" and learned or {}
+	local learner = RS.events.prompt.OnClientEvent:Connect(function(name, _, category)
+		if type(name) == "string" and type(category) == "string" then
+			learned[name] = category
+			saveSetting("buyKinds", learned)
+		end
+	end)
+	Gui.Destroying:Connect(function() learner:Disconnect() end)
+
+	local buying = false
+	local function buy(item)
+		if buying then return end
+		buying = true
+		local ok, err = pcall(function()
+			local money, level = stat("coins"), stat("level")
+			if not money then Hub:Notify("Cannot read your money") return end
+			if money < item.price then Hub:Notify("Not enough money: need %s C$", item.price) return end
+			if item.level and level and level < item.level then Hub:Notify("Level too low: need level %s", item.level) return end
+			local tries = learned[item.name] and {learned[item.name]} or item.tries or {"Item"}
+			for _, category in ipairs(tries) do
+				RS.events.purchase:FireServer(item.name, category, nil, 1)
+				local t = os.clock()
+				repeat task.wait(0.2) until (stat("coins") or money) < money or os.clock() - t > 3
+				if (stat("coins") or money) < money then
+					learned[item.name] = category
+					saveSetting("buyKinds", learned)
+					Hub:Notify("Bought: %s", item.name)
+					return
+				end
+			end
+			-- refused from afar: go to the stall, confirm its prompt, then return
+			local me = LP.Character
+			local root = me and me:FindFirstChild("HumanoidRootPart")
+			local stand
+			for _, d in ipairs(workspace:GetDescendants()) do
+				if d.Name == item.name and (d:IsA("Model") or d:IsA("BasePart")) and not (me and d:IsDescendantOf(me)) then
+					local prompt = d:FindFirstChildWhichIsA("ProximityPrompt", true)
+					if prompt then stand = {at = d:GetPivot().Position, prompt = prompt} break end
+				end
+			end
+			if not (stand and root and fireproximityprompt) then Hub:Notify("The server refused: buy it at the stall") return end
+			local home, done = root.CFrame, false
+			local conn = RS.events.prompt.OnClientEvent:Connect(function(name, _, category, extra)
+				if name == item.name and not done then
+					done = true
+					RS.events.purchase:FireServer(name, category, extra, 1)
+				end
+			end)
+			root.CFrame = CFrame.new(stand.at + Vector3.new(0, 4, 0))
+			task.wait(1.2)
+			fireproximityprompt(stand.prompt)
+			local t = os.clock()
+			repeat task.wait(0.2) until (stat("coins") or money) < money or os.clock() - t > 8
+			conn:Disconnect()
+			root.CFrame = home
+			Hub:Notify((stat("coins") or money) < money and "Bought: %s" or "The server refused: buy it at the stall", item.name)
+		end)
+		buying = false
+		if not ok then reportErr("[NEXORA] shop: " .. tostring(err)) end
+	end
+	Hub.BuyItem = buy
+
+	Hub:AddTranslations("th", {
+		["Shop"] = "ซื้อของ", ["Buy Rods"] = "ซื้อเบ็ด", ["Bought: %s"] = "ซื้อแล้ว: %s", ["Cannot read your money"] = "อ่านจำนวนเงินไม่ได้", ["The server refused: buy it at the stall"] = "เซิร์ฟไม่รับ ต้องไปซื้อที่ร้าน", ["Buy Spears"] = "ซื้อหอก", ["Buy Bait"] = "ซื้อเหยื่อ",
+		["Buy Bait Crates"] = "ซื้อกล่องเหยื่อ", ["Buy Totems"] = "ซื้อโทเทม", ["Buy Items"] = "ซื้อของต่าง ๆ",
+		["Level too low: need level %s"] = "เลเวลไม่พอ ต้องเลเวล %s", ["Stall not loaded: go near the shop that sells %s"] = "ยังไม่เจอร้าน เดินไปใกล้ร้านที่ขาย %s",
+	})
+	local tab = Hub:AddTab("Shop")
+
+	local function list(title, column, entries)
+		if #entries == 0 then return end
+		local holder = tab:Section(title, true, column):Frame(360, title)
+		local scroll = Instance.new("ScrollingFrame")
+		scroll.Position = UDim2.fromOffset(0, 42)
+		scroll.Size = UDim2.new(1, 0, 1, -42)
+		scroll.BackgroundTransparency = 1
+		scroll.BorderSizePixel = 0
+		scroll.ScrollBarThickness = 4
+		scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		scroll.CanvasSize = UDim2.new()
+		scroll.Parent = holder
+		local layout = Instance.new("UIListLayout", scroll)
+		layout.Padding = UDim.new(0, 8)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		for order, item in ipairs(entries) do
+			local card = Instance.new("TextButton")
+			card.LayoutOrder = order
+			card.Size = UDim2.new(1, -8, 0, 96)
+			card.AutoButtonColor = false
+			card.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+			card.Text = ""
+			card.Name = item.name
+			card.Parent = scroll
+			Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+			local image = Instance.new("ImageLabel", card)
+			image.BackgroundTransparency = 1
+			image.Position = UDim2.fromOffset(6, 6)
+			image.Size = UDim2.fromOffset(84, 84)
+			image.ScaleType = Enum.ScaleType.Fit
+			image.Image = type(item.icon) == "string" and item.icon or ""
+			local text = Instance.new("TextLabel", card)
+			text.BackgroundTransparency = 1
+			text.Position = UDim2.fromOffset(98, 0)
+			text.Size = UDim2.new(1, -104, 1, 0)
+			text.TextXAlignment = Enum.TextXAlignment.Left
+			text.TextWrapped = true
+			text.RichText = true
+			text.Font = Enum.Font.GothamBold
+			text.TextSize = 13
+			text.TextColor3 = Color3.new(1, 1, 1)
+			text.Text = item.name .. '\n<font color="rgb(120,230,120)">' .. item.price .. " C$</font>"
+				.. (item.level and ('\n<font color="rgb(255,200,80)">Lv. ' .. item.level .. "</font>") or "")
+			card.Activated:Connect(function() task.spawn(buy, item) end)
+		end
+		searchBox(holder, function(query)
+			for _, card in ipairs(scroll:GetChildren()) do
+				if card:IsA("TextButton") then card.Visible = string.find(string.lower(card.Name), query, 1, true) ~= nil end
+			end
+		end)
+	end
+
+	local function tagged(entries, ...)
+		for _, item in ipairs(entries) do item.tries = {...} end
+		return entries
+	end
+	-- bait crates live in the fish library; "None" means no event or admin source
+	local crates = {}
+	local okFish, fish = pcall(require, library.fish)
+	for name, info in pairs(okFish and fish or {}) do
+		if type(info) == "table" and type(info.Price) == "number" and info.From == "None" and string.find(name, "Crate", 1, true)
+			and not string.find(name, "Cosmetic", 1, true) then
+			crates[#crates + 1] = {name = name, price = info.Price, icon = info.Icon}
+		end
+	end
+	table.sort(crates, function(a, b) return a.price < b.price end)
+	list("Buy Rods", 1, tagged(goods("rods"), "Rod"))
+	list("Buy Spears", 2, tagged(goods("spears"), "Spear"))
+	list("Buy Bait Crates", 1, tagged(crates, "Fish", "Item"))
+	list("Buy Bait", 2, tagged(goods("bait"), "Bait", "Item"))
+	list("Buy Totems", 1, tagged(goods("items", "Totem"), "Item"))
+	list("Buy Items", 2, tagged(goods("items"), "Item"))
+end
+
+-- ========================= NPC + CHRISTMAS TABS =========================
+local function buildEvents(Hub)
+	local RS = game:GetService("ReplicatedStorage")
+	local LP = LocalPlayer
+	local PlayerGui = LP:WaitForChild("PlayerGui")
+	local net = RS.packages.Net
+	Hub:AddTranslations("th", {["NPC Shops"] = "ร้านค้า / คนขาย", ["People"] = "รายชื่อ NPC", ["Reload List"] = "โหลดใหม่"})
+
+	-- NPC cards with a picture rendered from the real model
+	local tab = Hub:AddTab("NPC Shops")
+	local sec = tab:Section("People", true, 1)
+	local holder = sec:Frame(420, "People")
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Position = UDim2.fromOffset(0, 42)
+	scroll.Size = UDim2.new(1, 0, 1, -42)
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.ScrollBarThickness = 4
+	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scroll.CanvasSize = UDim2.new()
+	scroll.Parent = holder
+	local layout = Instance.new("UIGridLayout", scroll)
+	layout.CellSize = UDim2.new(0.5, -6, 0, 130)
+	layout.CellPadding = UDim2.fromOffset(6, 6)
+	layout.SortOrder = Enum.SortOrder.Name
+	local query = ""
+	local function filter()
+		for _, card in ipairs(scroll:GetChildren()) do
+			if card:IsA("TextButton") then card.Visible = string.find(string.lower(card.Name), query, 1, true) ~= nil end
+		end
+	end
+	searchBox(holder, function(text) query = text; filter() end)
+
+	local function picture(card, model)
+		local view = Instance.new("ViewportFrame", card)
+		view.BackgroundTransparency = 1
+		view.Position = UDim2.fromOffset(4, 4)
+		view.Size = UDim2.new(1, -8, 0, 96)
+		local was = model.Archivable
+		model.Archivable = true
+		local copy = model:Clone()
+		model.Archivable = was
+		if not copy then return end
+		for _, d in ipairs(copy:GetDescendants()) do
+			if d:IsA("LuaSourceContainer") then d:Destroy() end
+		end
+		copy.Parent = view
+		local cf, size = copy:GetBoundingBox()
+		local camera = Instance.new("Camera", view)
+		local look = cf.LookVector * math.max(size.Y, size.X) * 1.4
+		camera.FieldOfView = 45
+		camera.CFrame = CFrame.lookAt(cf.Position + look, cf.Position)
+		view.CurrentCamera = camera
+	end
+
+	local made = {}
+	local function load()
+		local world = workspace:FindFirstChild("world")
+		local folder = world and world:FindFirstChild("npcs")
+		for _, npc in ipairs(folder and folder:GetChildren() or {}) do
+			if npc:IsA("Model") and not made[npc.Name] then
+				local spot = npc:GetPivot()
+				local card = Instance.new("TextButton")
+				card.Name = npc.Name
+				card.AutoButtonColor = false
+				card.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+				card.Text = npc.Name
+				card.TextColor3 = Color3.new(1, 1, 1)
+				card.Font = Enum.Font.GothamBold
+				card.TextSize = 12
+				card.TextYAlignment = Enum.TextYAlignment.Bottom
+				card.Parent = scroll
+				Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+				pcall(picture, card, npc)
+				card.Activated:Connect(function() task.spawn(warp, spot * CFrame.new(0, 2, -5)) end)
+				made[npc.Name] = card
+			end
+		end
+		filter()
+	end
+	sec:Button({Name = "Reload List", Callback = load})
+	load()
+end
+
+-- =========================== MUSIC + VIDEO TAB ===========================
+-- Songs: NEXORA-MEDIA/name.mp3 (or ogg / wav). Optional cover name.png and timed lyrics name.lrc.
+local function buildMedia(Hub)
+	local TweenService = game:GetService("TweenService")
+	local S = {Volume = 0.5, Loop = false, Shuffle = false, Lyrics = true}
+	local songs, index, lyrics, shown = {}, 0, {}, 0
+	local sound = Instance.new("Sound")
+	sound.Volume = S.Volume
+	sound.Parent = game:GetService("SoundService")
+	if makefolder then pcall(makefolder, "NEXORA-MEDIA") end
+
+	local function make(class, parent, props)
+		local o = Instance.new(class)
+		for k, v in pairs(props) do o[k] = v end
+		o.Parent = parent
+		return o
+	end
+	local function btn(parent, text, x, w)
+		local b = make("TextButton", parent, {Text = text, Position = UDim2.new(x, 2, 0, 0), Size = UDim2.new(w, -4, 1, 0), Font = Enum.Font.GothamBold,
+			TextSize = 14, TextColor3 = Color3.new(1, 1, 1), BackgroundColor3 = Color3.fromRGB(28, 28, 28), AutoButtonColor = true})
+		make("UICorner", b, {CornerRadius = UDim.new(0, 10)})
+		return b
+	end
+
+	Hub:AddTranslations("th", {["Media"] = "เพลง / วิดีโอ", ["Player"] = "เครื่องเล่น", ["Playlist"] = "เพลย์ลิสต์", ["Video"] = "วิดีโอ",
+		["Volume"] = "ความดัง", ["Song Name"] = "ชื่อเพลง", ["Lyrics found: %s"] = "เจอเนื้อเพลง: %s", ["Asset ID"] = "เพิ่มเพลงด้วยไอดี", ["Show Lyrics"] = "แสดงเนื้อเพลงบนจอ", ["Reload Files"] = "โหลดรายชื่อไฟล์ใหม่",
+		["This executor cannot open local files"] = "ตัวรันนี้เปิดไฟล์ในเครื่องไม่ได้"})
+	local tab = Hub:AddTab("Media")
+	local player = tab:Section("Player", true, 1)
+
+	-- now playing card
+	local card = player:Frame(132, "Player")
+	local cover = make("ImageLabel", card, {Size = UDim2.fromOffset(72, 72), BackgroundColor3 = Color3.fromRGB(34, 34, 34), Image = ""})
+	make("UICorner", cover, {CornerRadius = UDim.new(0, 12)})
+	local note = make("TextLabel", cover, {BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = "♪", TextSize = 30, TextColor3 = Color3.new(1, 1, 1)})
+	local name = make("TextLabel", card, {BackgroundTransparency = 1, Position = UDim2.fromOffset(82, 4), Size = UDim2.new(1, -86, 0, 34), Text = "ยังไม่ได้เลือกเพลง",
+		TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.new(1, 1, 1)})
+	local clock = make("TextLabel", card, {BackgroundTransparency = 1, Position = UDim2.fromOffset(82, 40), Size = UDim2.new(1, -86, 0, 16), Text = "0:00 / 0:00",
+		TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Color3.fromRGB(180, 180, 180)})
+	local bar = make("TextButton", card, {Position = UDim2.fromOffset(82, 62), Size = UDim2.new(1, -90, 0, 8), Text = "", AutoButtonColor = false, BackgroundColor3 = Color3.fromRGB(55, 55, 55)})
+	local fill = make("Frame", bar, {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0})
+	make("UICorner", bar, {CornerRadius = UDim.new(1, 0)})
+	make("UICorner", fill, {CornerRadius = UDim.new(1, 0)})
+	local row = make("Frame", card, {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 86), Size = UDim2.new(1, -4, 0, 40)})
+	local shuffle, prev, play, nextB, loop = btn(row, "🔀", 0, 0.2), btn(row, "⏮", 0.2, 0.2), btn(row, "▶", 0.4, 0.2), btn(row, "⏭", 0.6, 0.2), btn(row, "🔁", 0.8, 0.2)
+
+	-- small player that stays on screen while a song is loaded
+	local mini = make("TextButton", Gui, {Visible = false, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.62, 0), Size = UDim2.fromOffset(170, 42),
+		BackgroundColor3 = Color3.fromRGB(16, 16, 16), Text = "", AutoButtonColor = false, TextColor3 = Color3.new(1, 1, 1), TextSize = 12,
+		Font = Enum.Font.GothamBold, TextTruncate = Enum.TextTruncate.AtEnd})
+	make("UICorner", mini, {CornerRadius = UDim.new(0, 12)})
+	make("UIStroke", mini, {ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Color = Color3.fromRGB(120, 120, 120)})
+	-- big lyric line floating over the game
+	local line = make("TextLabel", Gui, {BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.24),
+		Size = UDim2.fromScale(0.7, 0.22), Text = "", TextWrapped = true, TextScaled = true, Font = Enum.Font.GothamBlack, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.5})
+	make("UITextSizeConstraint", line, {MaxTextSize = 40})
+
+	local switch = make("TextButton", Gui, {Visible = false, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 184, 0.62, 0), Size = UDim2.fromOffset(92, 42),
+		BackgroundColor3 = Color3.fromRGB(16, 16, 16), Text = "อักษร: เปิด", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold})
+	make("UICorner", switch, {CornerRadius = UDim.new(0, 12)})
+	local edge = make("UIStroke", switch, {ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Color = Color3.fromRGB(90, 230, 120)})
+	local function setLyrics(v)
+		S.Lyrics = v
+		line.Visible = v
+		switch.Text = v and "อักษร: เปิด" or "อักษร: ปิด"
+		edge.Color = v and Color3.fromRGB(90, 230, 120) or Color3.fromRGB(120, 120, 120)
+	end
+	switch.Activated:Connect(function() setLyrics(not S.Lyrics) end)
+
+	local function asset(path)
+		local ok, id = pcall(getcustomasset, path)
+		return ok and id or nil
+	end
+	local function readLyrics(base)
+		local out = {}
+		if isfile and isfile(base .. ".lrc") then
+			for row_ in string.gmatch(readfile(base .. ".lrc"), "[^\r\n]+") do
+				local m, s, text = string.match(row_, "^%[(%d+):([%d%.]+)%](.*)$")
+				if m then out[#out + 1] = {at = tonumber(m) * 60 + (tonumber(s) or 0), text = text} end
+			end
+			table.sort(out, function(a, b) return a.at < b.at end)
+		end
+		return out
+	end
+
+	-- lyrics are looked up online by the song name (LRCLIB), then saved next to the song so it is done once
+	local HttpService = game:GetService("HttpService")
+	local function cleanName(n)
+		n = string.gsub(n, "%b()", "")
+		n = string.gsub(n, "%b[]", "")
+		n = string.gsub(n, "[_]+", " ")
+		n = string.gsub(n, "official[%w%s]*", "")
+		return (string.gsub(string.gsub(n, "^%s+", ""), "%s+$", ""))
+	end
+	local function parseLrc(text)
+		local out = {}
+		for row_ in string.gmatch(text, "[^\r\n]+") do
+			local m, sec, words = string.match(row_, "^%[(%d+):([%d%.]+)%](.*)$")
+			if m and words ~= "" then out[#out + 1] = {at = tonumber(m) * 60 + (tonumber(sec) or 0), text = words} end
+		end
+		table.sort(out, function(a, b) return a.at < b.at end)
+		return out
+	end
+	local function fetchLyrics(song, token)
+		local send = request or http_request
+		if not send then return end
+		local ok, res = pcall(send, {Url = "https://lrclib.net/api/search?q=" .. HttpService:UrlEncode(cleanName(song.name)), Method = "GET"})
+		if not ok or not res or res.StatusCode ~= 200 then return end
+		local okJson, results = pcall(HttpService.JSONDecode, HttpService, res.Body)
+		if not okJson or type(results) ~= "table" then return end
+		task.wait(0.5) -- the length of the song is known a moment after it starts
+		local length, best, gap = sound.TimeLength, nil, math.huge
+		for _, item in ipairs(results) do
+			if type(item.syncedLyrics) == "string" and item.syncedLyrics ~= "" then
+				local d = length > 0 and math.abs((item.duration or length) - length) or 0
+				if d < gap then best, gap = item, d end
+			end
+		end
+		if not best or gap > 8 or token ~= index then return end -- no close match is better than the wrong lyrics
+		lyrics, shown = parseLrc(best.syncedLyrics), 0
+		if writefile then pcall(writefile, song.base .. ".lrc", best.syncedLyrics) end
+		Hub:Notify("Lyrics found: %s", best.trackName or song.name)
+	end
+
+	local function load(i)
+		local song = songs[i]
+		if not song then return end
+		if not song.id and not getcustomasset then Hub:Notify("This executor cannot open local files") return end
+		local id = song.id or asset(song.path)
+		if not id then return end
+		index, shown, line.Text = i, 0, ""
+		sound:Stop()
+		sound.SoundId = id
+		sound.TimePosition = 0
+		sound:Play()
+		local art = getcustomasset and isfile and isfile(song.base .. ".png") and asset(song.base .. ".png")
+		cover.Image, note.Visible = art or "", not art
+		name.Text = song.name
+		lyrics = readLyrics(song.base)
+		if #lyrics == 0 then task.spawn(pcall, fetchLyrics, song, i) end
+		mini.Visible, switch.Visible = true, true
+	end
+	local function step(dir)
+		if #songs == 0 then return end
+		local i = S.Shuffle and math.random(1, #songs) or ((index - 1 + dir) % #songs) + 1
+		load(i)
+	end
+	local function toggle()
+		if sound.IsPlaying then sound:Pause() elseif index > 0 then sound:Resume() else step(1) end
+	end
+	play.Activated:Connect(toggle)
+	mini.Activated:Connect(toggle)
+	prev.Activated:Connect(function() step(-1) end)
+	nextB.Activated:Connect(function() step(1) end)
+	shuffle.Activated:Connect(function() S.Shuffle = not S.Shuffle; shuffle.BackgroundColor3 = S.Shuffle and Color3.fromRGB(90, 90, 90) or Color3.fromRGB(28, 28, 28) end)
+	loop.Activated:Connect(function() S.Loop = not S.Loop; loop.BackgroundColor3 = S.Loop and Color3.fromRGB(90, 90, 90) or Color3.fromRGB(28, 28, 28) end)
+	bar.MouseButton1Down:Connect(function(x)
+		if sound.TimeLength > 0 then sound.TimePosition = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 0.99) * sound.TimeLength end
+		shown = 0
+	end)
+	local ended = sound.Ended:Connect(function()
+		if S.Loop then load(index) else step(1) end
+	end)
+
+	player:Slider({Name = "Volume", Min = 0, Max = 100, Step = 5, Default = 50, Callback = function(v) sound.Volume = (tonumber(v) or 50) / 100 end})
+	player:Toggle({Name = "Show Lyrics", Default = true, Callback = setLyrics})
+
+	local function scroller(section, title, height)
+		local scroll = make("ScrollingFrame", section:Frame(height, title), {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+			ScrollBarThickness = 3, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new()})
+		make("UIListLayout", scroll, {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder})
+		return scroll
+	end
+	local listSec = tab:Section("Playlist", true, 2)
+	local list = scroller(listSec, "Playlist", 180)
+	local videoSec = tab:Section("Video", true, 2)
+	local screen = make("VideoFrame", videoSec:Frame(170, "Video"), {Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(), Looped = true})
+	local videos = scroller(videoSec, "Videos", 100)
+
+	local function row_(parent, text, order, action)
+		local b = make("TextButton", parent, {Size = UDim2.new(1, -8, 0, 38), LayoutOrder = order, Text = text})
+		styleCard(b)
+		b.Activated:Connect(action)
+	end
+	local function reload()
+		for _, box in ipairs({list, videos}) do
+			for _, c in ipairs(box:GetChildren()) do
+				if c:IsA("TextButton") then c:Destroy() end
+			end
+		end
+		songs, index = {}, 0
+		local ok, files = pcall(listfiles, "NEXORA-MEDIA")
+		for _, path in ipairs(ok and files or {}) do
+			local file = string.match(path, "[^/\\]+$") or path
+			local ext = string.lower(string.match(file, "%.(%w+)$") or "")
+			if ext == "mp3" or ext == "ogg" or ext == "wav" then
+				local i = #songs + 1
+				songs[i] = {path = path, base = string.sub(path, 1, -#ext - 2), name = string.sub(file, 1, -#ext - 2)}
+				row_(list, songs[i].name, i, function() load(i) end)
+			elseif ext == "webm" then
+				row_(videos, file, 1, function()
+					local id = getcustomasset and asset(path)
+					if id then sound:Pause(); screen.Video = id; screen:Play() end
+				end)
+			end
+		end
+	end
+	local saved = readSettings().songIds
+	saved = type(saved) == "table" and saved or {}
+	local function addId(number, title)
+		local i = #songs + 1
+		songs[i] = {id = "rbxassetid://" .. number, base = "NEXORA-MEDIA/" .. number, name = title}
+		row_(list, title, i, function() load(i) end)
+		return i
+	end
+	local fileReload = reload
+	reload = function()
+		fileReload()
+		for number, title in pairs(saved) do addId(number, title) end
+	end
+	local newName = ""
+	listSec:Input({Name = "Song Name", Placeholder = "ชื่อเพลง (ไม่ใส่ก็ได้)", Default = "", Callback = function(v) newName = v end})
+	listSec:Input({Name = "Asset ID", Placeholder = "ไอดีเพลง Roblox", Default = "", Callback = function(v)
+		local number = string.match(v, "%d+")
+		if not number then return end
+		local known = saved[number]
+		saved[number] = newName ~= "" and newName or known or ("ID " .. number)
+		saveSetting("songIds", saved)
+		if not known then load(addId(number, saved[number])) end
+	end})
+	listSec:Button({Name = "Reload Files", Callback = reload})
+	reload()
+
+	local function mmss(t) return string.format("%d:%02d", t // 60, t % 60) end
+	task.spawn(function()
+		while Alive do
+			local length, at = sound.TimeLength, sound.TimePosition
+			fill.Size = UDim2.fromScale(length > 0 and at / length or 0, 1)
+			clock.Text = mmss(at) .. " / " .. mmss(length)
+			play.Text = sound.IsPlaying and "⏸" or "▶"
+			mini.Text = (sound.IsPlaying and "⏸  " or "▶  ") .. name.Text
+			local current = 0
+			for i, item in ipairs(lyrics) do
+				if item.at <= at then current = i end
+			end
+			if current ~= shown and current > 0 then
+				shown = current
+				line.Text = lyrics[current].text
+				line.Rotation = math.random(-7, 7)
+				line.TextTransparency = 1
+				TweenService:Create(line, TweenInfo.new(0.35), {TextTransparency = 0}):Play()
+			end
+			task.wait(0.1)
+		end
+	end)
+	Gui.Destroying:Connect(function() ended:Disconnect(); sound:Destroy() end)
 end
 
 -- =============================== SELLING TAB ===============================
@@ -2630,10 +3340,7 @@ local function buildSelling(Hub)
 		if remote then task.spawn(function() pcall(remote.InvokeServer, remote) end) end
 	end})
 
-	local pick = tab:Section("Sell Rarities", true, 2)
-	for _, r in ipairs(rarities) do
-		pick:Toggle({Name = r, Default = false, Callback = function(v) S.Pick[r] = v or nil end})
-	end
+	rarityPicker(tab, "Sell Rarities", 2, fishLib, S.Pick)
 
 	task.spawn(function()
 		local last = os.clock()
@@ -2666,7 +3373,9 @@ local function buildFishing(Hub)
 	Hub:AddTranslations("th", {
 		["Fishing"] = "ตกปลา", ["Freeze Character"] = "ตรึงตัวละคร", ["Auto Equip Rod"] = "หยิบเบ็ดอัตโนมัติ",
 		["Auto Cast"] = "เหวี่ยงอัตโนมัติ", ["Cast Mode"] = "โหมดเหวี่ยง", ["Cast Level (%)"] = "ระดับพลังเหวี่ยง (%)",
-		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ", ["Fast Mode"] = "โหมดเร็ว", ["Keep Rarities"] = "เลือกระดับที่จะเก็บ", ["Keep Only Picked"] = "ตกเฉพาะที่เลือก",
+		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ", ["Fast Mode"] = "โหมดเร็ว", ["Quick Pull"] = "เหวี่ยงแล้วดึงปลาเลย", ["Pull After (s)"] = "ดึงหลังผ่านไป (วินาที)",
+		["Near Full Progress"] = "หลอดใกล้เต็มตอนปลากิน", ["Freeze Fish"] = "ปลาอยู่กับที่", ["Block Fish Skills"] = "บล็อกสกิลปลา",
+		["Warning: do not turn these on if you do not want to be banned"] = "⚠️ คำเตือน: ถ้าไม่อยากโดนแบน แนะนำว่าอย่าเปิด", ["Keep Rarities"] = "เลือกระดับที่จะเก็บ", ["Keep Only Picked"] = "ตกเฉพาะที่เลือก",
 		["Risky"] = "⚠️ เสี่ยงสูง", ["Long Reel Bar"] = "หลอดดึงปลายาว (ไม่แนะนำ)",
 		["Warning: very easy to detect, leaving it off is recommended"] = "คำเตือน: ถูกตรวจจับง่ายมาก แนะนำว่าอย่าเปิด",
 		["Long bar is risky: you may get banned"] = "หลอดยาวเสี่ยงโดนแบน", ["Cast input did not register"] = "กดเหวี่ยงไม่ติด", ["Cannot read the power bar"] = "อ่านหลอดพลังไม่ได้",
@@ -2830,19 +3539,90 @@ local function buildFishing(Hub)
 		end
 	end
 
+	-- extras act on the game's own reel object; the game still decides and sends the result itself
+	if rc and not rc._NexoraExtra and rc.Update and rc.AddProgress then
+		rc._NexoraExtra = true
+		local oldUpdate, oldAdd = rc.Update, rc.AddProgress
+		rc.AddProgress = function(self, amount, ...)
+			local state = rc._NexoraState
+			if state.BlockSkill and type(amount) == "number" and amount < 0 and not state.Unwanted(self) then return self end
+			return oldAdd(self, amount, ...)
+		end
+		rc.Update = function(self, ...)
+			local state = rc._NexoraState
+			if not state.Unwanted(self) then
+				self._nxStart = self._nxStart or os.clock()
+				if state.FreezeFishOn then self.frozenUntil = tick() + 0.5 end
+				if state.NearFull and not self._nxBoost and os.clock() - self._nxStart > 0.3 then
+					self._nxBoost = true
+					oldAdd(self, 65)
+				end
+				if state.QuickPull and not self._nxPull and os.clock() - self._nxStart > state.PullDelay then
+					self._nxPull = true
+					oldAdd(self, 100)
+				end
+			end
+			return oldUpdate(self, ...)
+		end
+	end
+
+	-- reel: steer the game's reel object when it is reachable, otherwise hold / let go like a finger would
+	local holding = false
+	local function hold(down)
+		if down == holding then return end
+		holding = down
+		local vp = workspace.CurrentCamera.ViewportSize
+		if game:GetService("UserInputService").TouchEnabled then
+			VIM:SendTouchEvent(8, down and 0 or 2, vp.X * 0.85, vp.Y * 0.3)
+		else
+			VIM:SendMouseButtonEvent(vp.X * 0.85, vp.Y * 0.3, 0, down, game, 0)
+		end
+	end
+	local lastX, lastT
+
+	if rc and not rc._NexoraStyle and rc.IsInBar then
+		rc._NexoraStyle = true
+		local oldIn = rc.IsInBar
+		rc.IsInBar = function(self, ...)
+			local state = rc._NexoraState
+			if state.Style and state.Style > 1 and state.Reel and not state.Unwanted(self) then
+				if self._nxPerfect == nil then
+					self._nxPerfect = state.Style == 2 or math.random() < 0.5
+					self._nxBorn = os.clock()
+				end
+				if self._nxPerfect then return true end
+				if os.clock() - self._nxBorn < 0.7 then return false end -- one early slip, so it is not perfect
+			end
+			return oldIn(self, ...)
+		end
+	end
+	if Hub.HomeTab then
+		local names = {"ปกติ / Normal", "เพอร์เฟกต์ทุกครั้ง / Always", "เพอร์เฟกต์ 50% / Half"}
+		Hub.HomeTab:Section("Catch Style", true, 2):Dropdown({Name = "Perfect Catch", Options = names, Default = names[1], Callback = function(v)
+			S.Style = table.find(names, v) or 1
+		end})
+		Hub:AddTranslations("th", {["Catch Style"] = "รูปแบบการตกปลา", ["Perfect Catch"] = "เพอร์เฟกต์ (เปิดดึงปลาอัตโนมัติด้วย)"})
+	end
+
 	local function reel()
 		local gui = PlayerGui:FindFirstChild("reel")
-		if not gui then return end
-		if rc and rc.ActiveReel and S.Unwanted(rc.ActiveReel) then return end -- let it escape
-		if rc and rc.ActiveReel and rc.ActiveReel.fishPosition then
-			rc.ActiveReel.barPosition = rc.ActiveReel.fishPosition
-		end
-		local bar = gui:FindFirstChild("bar")
+		local bar = gui and gui:FindFirstChild("bar")
 		local fish = bar and bar:FindFirstChild("fish")
 		local mine = bar and bar:FindFirstChild("playerbar")
-		if fish and mine then
-			mine.Position = UDim2.fromScale(fish.Position.X.Scale, mine.Position.Y.Scale)
+		if not (fish and mine) then hold(false) lastX = nil return end
+		local active = rc and rc.ActiveReel
+		if active and S.Unwanted(active) then hold(false) return end -- let it escape
+		if active and active.fishPosition then
+			hold(false)
+			active.barPosition = active.fishPosition
+			return
 		end
+		local fishX = fish.AbsolutePosition.X + fish.AbsoluteSize.X / 2
+		local mineX = mine.AbsolutePosition.X + mine.AbsoluteSize.X / 2
+		local now = os.clock()
+		local speed = lastX and (mineX - lastX) / math.max(now - lastT, 1 / 240) or 0
+		lastX, lastT = mineX, now
+		hold(fishX > mineX + speed * 0.15)
 	end
 
 	local function shake()
@@ -2888,35 +3668,17 @@ local function buildFishing(Hub)
 		if v then Hub:Notify("Long bar is risky: you may get banned") end
 	end})
 
-	local keep = tab:Section("Keep Rarities", true, 2)
-	keep:Toggle({Name = "Keep Only Picked", Default = false, Callback = function(v) S.Filter = v end})
-	local seen, rarities = {}, {}
-	for _, info in pairs(fishLib) do
-		local r = type(info) == "table" and info.Rarity
-		if type(r) == "string" and not seen[r] then seen[r] = true; rarities[#rarities + 1] = r end
-	end
-	table.sort(rarities)
-	for _, r in ipairs(rarities) do
-		keep:Toggle({Name = "Keep " .. r, Default = false, Callback = function(v) picked[r] = v or nil end})
-	end
+	S.PullDelay = 2
+	risky:Label("Warning: do not turn these on if you do not want to be banned")
+	risky:Toggle({Name = "Quick Pull", Default = false, Callback = function(v) S.QuickPull = v end})
+	risky:Slider({Name = "Pull After (s)", Min = 1, Max = 5, Step = 0.5, Default = 2, Callback = function(v) S.PullDelay = tonumber(v) or 2 end})
+	risky:Toggle({Name = "Near Full Progress", Default = false, Callback = function(v) S.NearFull = v end})
+	risky:Toggle({Name = "Freeze Fish", Default = false, Callback = function(v) S.FreezeFishOn = v end})
+	risky:Toggle({Name = "Block Fish Skills", Default = false, Callback = function(v) S.BlockSkill = v end})
 
-	local quick = Instance.new("TextButton")
-	quick.Name = "QuickCast"
-	quick.AnchorPoint = Vector2.new(0.5, 0.5)
-	quick.Position = UDim2.fromScale(0.68, 0.68)
-	quick.Size = UDim2.fromOffset(96, 44)
-	quick.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	quick.TextColor3 = Color3.new(1, 1, 1)
-	quick.Font = Enum.Font.GothamBold
-	quick.TextSize = 15
-	quick.Visible = false
-	quick.ZIndex = 50
-	quick.Parent = Gui
-	Instance.new("UICorner", quick).CornerRadius = UDim.new(0, 10)
-	quick.Activated:Connect(function()
-		local rod = getRod()
-		if rod then startCast(rod) end
-	end)
+	local keep = tab:Section("Keep Filter", true, 2)
+	keep:Toggle({Name = "Keep Only Picked", Default = false, Callback = function(v) S.Filter = v end})
+	rarityPicker(tab, "Keep Rarities", 2, fishLib, picked)
 
 	task.spawn(function()
 		while Alive do
@@ -2924,15 +3686,14 @@ local function buildFishing(Hub)
 				local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
 				local rod = getRod()
 				if S.Equip and hum and rod and rod.Parent ~= LP.Character then hum:EquipTool(rod) end
-				quick.Visible = rod ~= nil and rod.Parent == LP.Character
-				quick.Text = "เหวี่ยง " .. S.Perfect .. "%"
 				if not rod or rod.Parent ~= LP.Character then -- nothing runs unless the rod is in hand
 					setFrozen(false)
+					hold(false)
 					return
 				end
 				if S.Freeze then setFrozen(true) end
 				if S.Shake then shake() end
-				if S.Reel then reel() end
+				if S.Reel then reel() else hold(false) end
 				if S.Cast then startCast(rod) end
 			end)
 			if not ok then reportErr("[NEXORA] fishing: " .. tostring(err)) task.wait(1) end
@@ -2942,9 +3703,11 @@ local function buildFishing(Hub)
 
 	Gui.Destroying:Connect(function()
 		S.Freeze, S.Equip, S.Cast, S.Shake, S.Reel = false, false, false, false, false
+		hold(false)
 		setFrozen(false)
 	end)
 end
+
 
 
 
@@ -3023,7 +3786,8 @@ local function buildMain()
 	local sideClip = new("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 0}, side)
 	corner(new("Frame", {Size = UDim2.new(1, 26, 1, 0), BackgroundColor3 = C.panel, BackgroundTransparency = 0.2, BorderSizePixel = 0}, sideClip), 26)
 	new("Frame", {AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = C.line, BackgroundTransparency = 0.75, BorderSizePixel = 0}, side)
-	local brandLogo = new("ImageLabel", {Position = UDim2.fromOffset(16, 16), Size = UDim2.fromOffset(38, 38), BackgroundColor3 = C.card, Image = CONFIG.LogoId, ScaleType = Enum.ScaleType.Fit, BorderSizePixel = 0}, side)
+	local brandLogo = new("ImageLabel", {Position = UDim2.fromOffset(16, 16), Size = UDim2.fromOffset(38, 38), BackgroundColor3 = C.card, Image = "", BorderSizePixel = 0}, side)
+	new("ImageLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(CONFIG.LogoImageScale, CONFIG.LogoImageScale), BackgroundTransparency = 1, Image = CONFIG.LogoId, ScaleType = Enum.ScaleType.Fit, BorderSizePixel = 0}, brandLogo)
 	corner(brandLogo, 11)
 	stroke(brandLogo, C.accent, 0.5, 1.5)
 	local brandName = text(side, {text = CONFIG.HubName, ts = 17, font = F.bold, color = C.accent2, pos = UDim2.fromOffset(64, 14), size = UDim2.new(1, -70, 0, 22)})
@@ -3352,7 +4116,8 @@ local function buildMain()
 	-- logo button: always at the top right (PC and mobile), shows / hides the window, draggable
 	local logoSize = mobile and 48 or 52
 	local logoHome = UDim2.new(1, -(12 + logoSize / 2), 0, 12 + logoSize / 2)
-	local dock = new("ImageButton", {Name = "Dock", AnchorPoint = Vector2.new(0.5, 0.5), Position = logoHome, Size = UDim2.fromOffset(logoSize, logoSize), BackgroundColor3 = C.panel, BackgroundTransparency = 0.1, Image = CONFIG.LogoId, ScaleType = Enum.ScaleType.Fit, AutoButtonColor = false, Visible = false, BorderSizePixel = 0, ZIndex = 3}, Gui)
+	local dock = new("ImageButton", {Name = "Dock", AnchorPoint = Vector2.new(0.5, 0.5), Position = logoHome, Size = UDim2.fromOffset(logoSize, logoSize), BackgroundColor3 = C.panel, BackgroundTransparency = 0.1, Image = "", AutoButtonColor = false, Visible = false, BorderSizePixel = 0, ZIndex = 3}, Gui)
+	new("ImageLabel", {Name = "LogoImg", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(CONFIG.LogoImageScale, CONFIG.LogoImageScale), BackgroundTransparency = 1, Image = CONFIG.LogoId, ScaleType = Enum.ScaleType.Fit, BorderSizePixel = 0, ZIndex = 3}, dock)
 	corner(dock, 16)
 	local dockStroke = stroke(dock, C.accent2, 0.3, 1.5)
 	local dockShine = new("UIGradient", {Color = ColorSequence.new({ColorSequenceKeypoint.new(0, C.line), ColorSequenceKeypoint.new(0.5, C.accent2), ColorSequenceKeypoint.new(1, C.line)}), Enabled = false}, dockStroke)
@@ -3453,6 +4218,8 @@ local function buildMain()
 		local W, H
 		if State.device == "Mobile" then
 			W, H = math.min(availW, 740), math.min(availH, 480)
+		elseif State.presets[State.sizePreset] then
+			W, H = table.unpack(State.presets[State.sizePreset])
 		else
 			W = math.clamp(vp.X * 0.74 / sc, 720, 1100)
 			H = math.clamp(math.min(W / 1.39, vp.Y * 0.88 / sc), 460, 800) -- reference aspect ratio
@@ -3463,9 +4230,9 @@ local function buildMain()
 		if (vp.Y - H * sc) / 2 < reserve then
 			W = math.max(260, math.min(W, (vp.X - reserve * 2) / sc))
 		end
-		local compact = W < 640
+		local compact = W < 560
 		isCompact = compact
-		local sideW = compact and 64 or (State.device == "Mobile" and 196 or 232)
+		local sideW = compact and 64 or ((State.device == "Mobile" or W < 820) and 196 or 232)
 		win.Size = UDim2.fromOffset(W, H)
 		side.Size = UDim2.new(0, sideW, 1, 0)
 		main.Position = UDim2.fromOffset(sideW, 0)
@@ -3792,6 +4559,7 @@ local function buildMain()
 	local perfToggle
 	local function buildHome()
 		local home = Hub:AddTab("Home")
+		Hub.HomeTab = home
 		local startedAt = os.time()
 		local fps, history = nil, {}
 
@@ -4131,39 +4899,42 @@ local function buildMain()
 		end)
 	end
 	buildHome()
-	do
+	task.spawn(function()
 		local ok, err = pcall(buildFishing, Hub)
-		if not ok then reportErr("[NEXORA] fishing tab failed: " .. tostring(err)) end
-	end
-	do
+		if not ok then reportErr("[NEXORA] Fishing tab failed: " .. tostring(err)) end
+		local okSpear, errSpear = pcall(buildSpear, Hub) -- same thread, so the Spear tab sits right under Fishing
+		if not okSpear then reportErr("[NEXORA] Spear tab failed: " .. tostring(errSpear)) end
+		local okM, errM = pcall(buildMedia, Hub)
+		if not okM then reportErr("[NEXORA] Media tab failed: " .. tostring(errM)) end
+		local okShop, errShop = pcall(buildShop, Hub)
+		if not okShop then reportErr("[NEXORA] Shop tab failed: " .. tostring(errShop)) end
+		local okEv, errEv = pcall(buildEvents, Hub)
+		if not okEv then reportErr("[NEXORA] Event tab failed: " .. tostring(errEv)) end
+	end)
+	task.spawn(function()
 		local ok, err = pcall(buildSelling, Hub)
-		if not ok then reportErr("[NEXORA] selling tab failed: " .. tostring(err)) end
-	end
-	do
+		if not ok then reportErr("[NEXORA] Selling tab failed: " .. tostring(err)) end
+	end)
+	task.spawn(function()
 		local ok, err = pcall(buildExtras, Hub)
-		if not ok then reportErr("[NEXORA] extra tabs failed: " .. tostring(err)) end
-	end
-	do
+		if not ok then reportErr("[NEXORA] Extras tab failed: " .. tostring(err)) end
+	end)
+	task.spawn(function()
 		local ok, err = pcall(buildFinder, Hub)
-		if not ok then reportErr("[NEXORA] search tab failed: " .. tostring(err)) end
-	end
-	do
+		if not ok then reportErr("[NEXORA] Finder tab failed: " .. tostring(err)) end
+	end)
+	task.spawn(function()
 		local ok, err = pcall(buildMore, Hub)
-		if not ok then reportErr("[NEXORA] extras tab failed: " .. tostring(err)) end
-	end
-	do
+		if not ok then reportErr("[NEXORA] More tab failed: " .. tostring(err)) end
+	end)
+	task.spawn(function()
 		local ok, err = pcall(buildLag, Hub)
-		if not ok then reportErr("[NEXORA] lag tab failed: " .. tostring(err)) end
-	end
-	do
+		if not ok then reportErr("[NEXORA] Lag tab failed: " .. tostring(err)) end
+	end)
+	task.spawn(function()
 		local ok, err = pcall(buildClip, Hub)
-		if not ok then reportErr("[NEXORA] clip tab failed: " .. tostring(err)) end
-	end
-	do
-		local ok, err = pcall(buildSpear, Hub)
-		if not ok then reportErr("[NEXORA] spear tab failed: " .. tostring(err)) end
-	end
-
+		if not ok then reportErr("[NEXORA] Clip tab failed: " .. tostring(err)) end
+	end)
 
 	-- Settings (pinned) -------------------------------------------------------
 	local settings = Hub:AddTab("Settings")
@@ -4256,7 +5027,8 @@ local function buildMain()
 			-811, -1213, -813, 162, -815, 1538, -818, -687, -820, 688, -823, -1537, -825, -162, -828, 1213, -830, -1012, -833, 363, -836, 1738, -839, -487,
 			-843, 888, -846, -1337, -850, 38, -854, 1414, -858, -811, -863, 564, -869, -1661, -876, -286, -886, 1089,
 		}
-		local locSec = settings:Section("My Location", true, 1)
+		local locSec = settings:Section("My Location", false, 1)
+		locSec:SetOrder(10)
 		local GLOBE, DOT = 190, 4
 		local R = GLOBE / 2 - 5
 		local RS = R / GLOBE
@@ -4461,27 +5233,60 @@ local function buildMain()
 		end)
 	end
 
+	local flashTokens = {}
+	local function flashButton(btn, base, msg, hold)
+		local token = (flashTokens[btn] or 0) + 1
+		flashTokens[btn] = token
+		localize(btn, "Text", msg)
+		if hold then return end
+		task.delay(2, function()
+			if Alive and flashTokens[btn] == token then localize(btn, "Text", base) end
+		end)
+	end
+
 	local langSec = settings:Section("Language", true, 1)
+	langSec:SetOrder(3)
 	langSec:Label("Choose the interface language.")
 	local langRow = langSec:Frame(tabH)
 	addLanguageButtons(langRow, UDim2.new(0.5, -5, 1, 0), 8, true)
 
-	local gfx = settings:Section("Graphics", true, 1)
+	local gfx = settings:Section("Graphics", true, 2)
+	gfx:SetOrder(2)
 	gfx:Dropdown({Name = "Graphics Quality", Options = ORDER, Default = State.quality, Callback = function(v) applyQuality(v) end})
 	gfx:Toggle({Name = "Reduce Motion", Description = "Turns off non-essential animations.", Default = State.reduceMotion, Callback = function(v)
 		State.reduceMotion = v
 		applyQuality(State.quality)
 	end})
-	gfx:Slider({Name = "Interface Scale", Min = 0.8, Max = 1.2, Step = 0.05, Default = State.uiScale, Callback = function(v)
-		State.uiScale = v
-		Hub:Relayout()
-	end})
-	local saveScaleBtn
-	saveScaleBtn = gfx:Button({Name = "Save GUI Size", Description = "Saves this GUI size and restores it next time.", Callback = function()
-		local ok = saveSetting("uiScale", State.uiScale)
-		flashButton(saveScaleBtn, "Save GUI Size", ok and "Saved!" or "Save failed")
-	end})
-	local perf = settings:Section("Performance", true, 2)
+	do -- menu size: preset + fine scale, saved automatically
+		local sizeSec = settings:Section("Menu Size", true, 1)
+		sizeSec:SetOrder(1)
+		local function save()
+			local a = saveSetting("sizePreset", State.sizePreset)
+			local b = saveSetting("uiScale", State.uiScale)
+			return a and b
+		end
+		local function choose(v)
+			State.sizePreset = v
+			Hub:Relayout()
+			save()
+		end
+		local presetDrop = sizeSec:Dropdown({Name = "Window Size", Description = "PC only. Medium suits most screens.", Options = {"Small", "Medium", "Large", "Auto"}, Default = State.sizePreset, Callback = choose})
+		local scaleSlider = sizeSec:Slider({Name = "Interface Scale", Min = 0.8, Max = 1.2, Step = 0.05, Default = State.uiScale, Callback = function(v)
+			State.uiScale = v
+			Hub:Relayout()
+			save()
+		end})
+		local resetSizeBtn
+		resetSizeBtn = sizeSec:Button({Name = "Reset Size", Description = "Back to Medium at 1.00 scale.", Callback = function()
+			State.sizePreset, State.uiScale = "Medium", 1
+			scaleSlider:Set(1)
+			presetDrop:Set("Medium")
+			Hub:Relayout()
+			flashButton(resetSizeBtn, "Reset Size", save() and "Saved!" or "Save failed")
+		end})
+	end
+	local perf = settings:Section("Performance", true, 1)
+	perf:SetOrder(4)
 	perf:Dropdown({Name = "FPS Boost Level", Options = {"Low", "Medium", "High"}, Default = State.fpsLevel, Callback = function(v)
 		State.fpsLevel = v
 		saveSetting("fpsLevel", v)
@@ -4563,6 +5368,7 @@ local function buildMain()
 		perf:Slider({Name = "Effect Distance", Description = "Effects farther than this many studs are switched off in Smooth Mode.", Min = 100, Max = 1000, Step = 50, Default = farDistance, Callback = function(v) farDistance = v end})
 	end
 	local windowSec = settings:Section("Window", true, 2)
+	windowSec:SetOrder(5)
 	windowSec:Button({Name = "Reset Window & Logo Position", Callback = function()
 		Hub:ResetPosition()
 	end})
@@ -4583,7 +5389,8 @@ local function buildMain()
 		windowSec:Label("Search: Ctrl + K")
 	end
 	do -- Camera & Visuals
-		local camSec = settings:Section("Camera & Visuals", true, 1)
+		local camSec = settings:Section("Camera & Visuals", false, 1)
+		camSec:SetOrder(6)
 		local cam0 = workspace.CurrentCamera
 		local defaultFov = cam0 and math.floor(cam0.FieldOfView + 0.5) or 70
 		local origFov = cam0 and cam0.FieldOfView or 70 -- the game's own FOV, restored when the toggle goes off
@@ -4651,16 +5458,6 @@ local function buildMain()
 
 	-- Server ------------------------------------------------------------------------
 	-- shows a short message on a button, then restores its normal text (hold = keep the message)
-	local flashTokens = {}
-	local function flashButton(btn, base, msg, hold)
-		local token = (flashTokens[btn] or 0) + 1
-		flashTokens[btn] = token
-		localize(btn, "Text", msg)
-		if hold then return end
-		task.delay(2, function()
-			if Alive and flashTokens[btn] == token then localize(btn, "Text", base) end
-		end)
-	end
 
 	local function httpGet(url)
 		local req = (typeof(request) == "function" and request) or (typeof(http_request) == "function" and http_request) or (syn and syn.request)
@@ -4774,7 +5571,7 @@ local function buildMain()
 			local ok, ids = pcall(find)
 			if not Alive then return end
 			if not ok then
-				reportErr("[NEXORA] server search failed: " .. tostring(ids))
+				warn("[NEXORA] server search failed: " .. tostring(ids))
 				return finish(btn, base, "Search failed")
 			end
 			if type(ids) == "string" then ids = {ids} end
@@ -4787,7 +5584,8 @@ local function buildMain()
 		if busy and active then tryNext() end -- full / closed / restricted server: go to the next candidate
 	end)
 
-	local serverSec = settings:Section("Server", true, 1)
+	local serverSec = settings:Section("Server", false, 1)
+	serverSec:SetOrder(9)
 	local rejoinBtn, hopBtn, lowBtn
 	rejoinBtn = serverSec:Button({Name = "Rejoin Server", Description = "Leaves and joins this same server again. If you are alone, a new server is used.", Callback = function()
 		if busy then return end
@@ -4811,6 +5609,7 @@ local function buildMain()
 
 	-- Utilities ---------------------------------------------------------------------
 	local utilSec = settings:Section("Utilities", true, 2)
+	utilSec:SetOrder(7)
 	local afkConn
 	utilSec:Toggle({Name = "Anti AFK", Description = "Stops Roblox from kicking you for being idle.", Default = false, Callback = function(on)
 		if afkConn then afkConn:Disconnect() afkConn = nil end
@@ -4907,6 +5706,7 @@ local function buildMain()
 	end
 	-- Saved features ------------------------------------------------------------------
 	local saveSec = settings:Section("Saved Features", true, 2)
+	saveSec:SetOrder(8)
 	do
 		saveSec:Button({Name = "Turn Off All Features", Description = "Switches off every feature that is on right now.", Callback = function()
 			local count = 0
@@ -4936,7 +5736,7 @@ local function buildMain()
 		local resetBtn
 		resetBtn = saveSec:Button({Name = "Reset Saved Settings", Description = "Forgets the saved switches, FPS cap and toggle key.", Callback = function()
 			local ok = true
-			for _, key in ipairs({"toggles", "autoLoad", "fpsCap", "fpsLevel", "uiScale", "toggleKey"}) do
+			for _, key in ipairs({"toggles", "autoLoad", "fpsCap", "fpsLevel", "uiScale", "sizePreset", "toggleKey"}) do
 				ok = saveSetting(key, nil) and ok
 			end
 			flashButton(resetBtn, "Reset Saved Settings", ok and "Cleared!" or "Save failed")
@@ -4961,8 +5761,10 @@ end
 
 -- =============================== START ===============================
 State.device = detectDevice()
+-- loading screen removed: build the hub and show it straight away
 local built, hub = pcall(function()
-	local h = buildMain()
+	local ok, h = pcall(buildMain)
+	if not ok then error(h, 0) end
 	applyQuality(State.quality)
 	return h
 end)
@@ -4976,7 +5778,7 @@ end
 if State.fpsBoost then startBoost(State.fpsLevel) end
 hub.Ready = true
 hub:Open()
-task.spawn(fetchGeo) -- country / time zone lookup, started after the window opens so it never slows start-up
+task.spawn(fetchGeo) -- country / time zone lookup, started after loading so it never slows start-up
 pcall(function()
 	if typeof(getgenv) == "function" then getgenv().PremiumHub = hub end
 end)
