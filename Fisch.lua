@@ -36,7 +36,7 @@ local CONFIG = {
 	-- Any value may also be a full PNG URL or an "rbxassetid://..." id. Failed icons fall back to a letter badge.
 	Icons = {
 		["Music"] = "music", ["Import Music"] = "download", ["Players"] = "users", ["Avatar"] = "circle-user-round",
-		["Kid Mode"] = "baby", ["Fishing"] = "fish", ["Media"] = "star", ["Events"] = "star", ["Rod Finder"] = "fish", ["Santa Event"] = "star", ["NPC Shops"] = "user", ["Pets"] = "star", ["Shop"] = "star", ["Spear"] = "fish", ["Handy Tools"] = "star", ["Less Lag"] = "zap", ["Extras"] = "shield", ["Search Teleport"] = "map-pin", ["Fisch Teleport"] = "map-pin", ["Fisch Player"] = "user", ["Tools"] = "wrench", ["Home"] = "house", ["Protection"] = "shield",
+		["Kid Mode"] = "baby", ["Fishing"] = "fish", ["Auto"] = "bot", ["Media"] = "music", ["Boss"] = "skull", ["Selling"] = "coins", ["Shop"] = "shopping-cart", ["Spear"] = "target", ["Handy Tools"] = "sparkles", ["Less Lag"] = "zap", ["Extras"] = "eye", ["Search Teleport"] = "map-pin", ["Fisch Teleport"] = "compass", ["Fisch Player"] = "footprints", ["Tools"] = "wrench", ["Home"] = "house", ["Protection"] = "shield",
 		["Chat & Spam"] = "message-square", ["Character & Warp"] = "navigation", ["House"] = "house",
 		["Vehicles"] = "car", ["Settings"] = "settings", ["Credits"] = "award", ["Minimize"] = "minimize-2",
 		["FPS"] = "gauge", ["Ping"] = "wifi", ["Time"] = "timer", ["Boost"] = "zap", ["Copy"] = "copy", ["Reset"] = "rotate-ccw",
@@ -1852,10 +1852,15 @@ local function buildExtras(Hub)
 	-- Teleport tab
 	local tp = Hub:AddTab("Fisch Teleport")
 	Hub.TeleportTab = tp
-	Hub:AddTranslations("th", {["Travel Style"] = "วิธีเดินทาง", ["Travel Mode"] = "เลือกวิธีไป", ["Fly Speed"] = "ความเร็วลอย", ["Stop Flying"] = "หยุดลอย"})
+	Hub:AddTranslations("th", {["Travel Style"] = "วิธีเดินทาง", ["Travel Mode"] = "เลือกวิธีไป", ["Fly Speed"] = "ความเร็วลอย", ["Stop Flying"] = "หยุดลอย", ["Coordinate X"] = "พิกัด X", ["Coordinate Y"] = "พิกัด Y", ["Coordinate Z"] = "พิกัด Z", ["Go To Coordinates"] = "วาร์ปตามพิกัด"})
 	local travelSec = tp:Section("Travel Style", true, 1)
 	travelSec:Dropdown({Name = "Travel Mode", Options = {"Warp", "Fly through", "Fly high"}, Default = Travel.Mode, Callback = function(v) Travel.Mode = v end})
 	travelSec:Slider({Name = "Fly Speed", Min = 40, Max = 300, Step = 10, Default = Travel.Speed, Callback = function(v) Travel.Speed = tonumber(v) or 120 end})
+	local xyz = {0, 0, 0}
+	for index, axis in ipairs({"X", "Y", "Z"}) do
+		travelSec:Input({Name = "Coordinate " .. axis, Placeholder = axis, Default = "0", Callback = function(v) xyz[index] = tonumber(v) or 0 end})
+	end
+	travelSec:Button({Name = "Go To Coordinates", Callback = function() task.spawn(warp, CFrame.new(xyz[1], xyz[2], xyz[3])) end})
 	travelSec:Button({Name = "Stop Flying", Callback = function()
 		Travel.Token = Travel.Token + 1
 		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -1873,7 +1878,7 @@ local function buildExtras(Hub)
 	grid.CanvasSize = UDim2.new()
 	grid.Parent = holder
 	local layout = Instance.new("UIGridLayout", grid)
-	layout.CellSize = UDim2.new(0.5, -6, 0, 112)
+	layout.CellSize = UDim2.new(0.5, -6, 0, 40)
 	layout.CellPadding = UDim2.fromOffset(6, 6)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	local pad = Instance.new("UIPadding", grid) -- room for the card outlines
@@ -1882,41 +1887,6 @@ local function buildExtras(Hub)
 	for _, name in ipairs(IslandNames) do stops[#stops + 1] = name end
 	stops[#stops + 1] = "Fish Merchant"
 	stops[#stops + 1] = "Enchant Room"
-	local previews = {}
-	-- picture of each place, built from the parts the game has loaded there
-	local function preview(entry)
-		if entry.view then entry.view:Destroy() end
-		local ok, parts = pcall(workspace.GetPartBoundsInBox, workspace, CFrame.new(entry.pos), Vector3.new(180, 140, 180))
-		if not ok or #parts < 5 then return end
-		local view = Instance.new("ViewportFrame", entry.card)
-		view.BackgroundTransparency = 1
-		view.Position = UDim2.fromOffset(-8, 4)
-		view.Size = UDim2.new(1, 4, 1, -26)
-		entry.view = view
-		local used = 0
-		for _, part in ipairs(parts) do
-			if used >= 180 then break end
-			if part.Transparency < 0.9 and part.Size.Magnitude > 4 then
-				local copy = part:Clone()
-				if copy then
-					for _, child in ipairs(copy:GetChildren()) do
-						if not child:IsA("SpecialMesh") then child:Destroy() end
-					end
-					copy.Parent = view
-					used = used + 1
-				end
-			end
-		end
-		local camera = Instance.new("Camera", view)
-		camera.CFrame = CFrame.lookAt(entry.pos + Vector3.new(120, 90, 120), entry.pos)
-		view.CurrentCamera = camera
-	end
-	local function drawAll()
-		for _, entry in ipairs(previews) do
-			pcall(preview, entry)
-			task.wait()
-		end
-	end
 	for order, name in ipairs(stops) do
 		local card = Instance.new("TextButton")
 		card.LayoutOrder = order
@@ -1924,13 +1894,7 @@ local function buildExtras(Hub)
 		styleCard(card)
 		card.Parent = grid
 		card.Activated:Connect(function() teleportTo(IslandData[name]) end)
-		card.TextYAlignment = Enum.TextYAlignment.Bottom
-		local data = IslandData[name]
-		if data and data.pos then previews[#previews + 1] = {card = card, pos = data.pos} end
 	end
-	tp:Section("Island Pictures", true, 1):Button({Name = "Load Pictures", Callback = function() task.spawn(drawAll) end})
-	Hub:AddTranslations("th", {["Island Pictures"] = "ภาพเกาะ", ["Load Pictures"] = "โหลดภาพเกาะ"})
-	task.spawn(drawAll)
 	searchBox(holder, function(query)
 		for _, card in ipairs(grid:GetChildren()) do
 			if card:IsA("TextButton") then card.Visible = string.find(string.lower(card.Text), query, 1, true) ~= nil end
@@ -1981,9 +1945,11 @@ local function buildExtras(Hub)
 				if not waterPlatform then
 					waterPlatform = Instance.new("Part")
 					waterPlatform.Name = "NEXORA_WaterWalk"
-					waterPlatform.Size = Vector3.new(24, 1.2, 24)
+					waterPlatform.Size = Vector3.new(6, 1.2, 6)
 					waterPlatform.Anchored = true
 					waterPlatform.CanCollide = true
+					waterPlatform.CanQuery = false -- rays (the bobber's water check) pass straight through
+					waterPlatform.CanTouch = false
 					waterPlatform.Transparency = 1
 					waterPlatform.Parent = Workspace
 				end
@@ -2217,40 +2183,6 @@ local function buildMore(Hub)
 	esp:Toggle({Name = "ESP Players", Default = false, Callback = function(v) E.Players = v end})
 	esp:Slider({Name = "ESP Range", Min = 100, Max = 10000, Step = 100, Default = E.Range, Callback = function(v) E.Range = tonumber(v) or 2000 end})
 
-	-- admin guard
-	local A = {On = false, Leave = false, Ids = tostring(saved.adminIds or ""), Group = game.CreatorType == Enum.CreatorType.Group and game.CreatorId or nil}
-	local reported = {}
-	local function check(p)
-		if not A.On or p == LP or reported[p] then return end
-		local found = false
-		for id in string.gmatch(A.Ids, "%d+") do
-			if tonumber(id) == p.UserId then found = true end
-		end
-		if not found and A.Group then
-			local ok, role = pcall(p.GetRoleInGroup, p, A.Group)
-			if ok then
-				role = string.lower(role)
-				for _, word in ipairs({"moderator", "admin", "manager", "developer", "owner", "staff"}) do
-					if string.find(role, word, 1, true) then found = true end
-				end
-			end
-		end
-		if not found then return end
-		reported[p] = true
-		Hub:Notify("Admin found: %s", p.Name)
-		if A.Leave then LP:Kick("NEXORA: " .. p.Name) end
-	end
-	local function checkAll()
-		reported = {}
-		for _, p in ipairs(Players:GetPlayers()) do task.spawn(check, p) end
-	end
-	local joined = Players.PlayerAdded:Connect(check)
-
-	local guard = tab:Section("Admin Guard", true, 2)
-	guard:Input({Name = "Admin User IDs", Placeholder = "123, 456", Default = A.Ids, Callback = function(v) A.Ids = v; saveSetting("adminIds", v); checkAll() end})
-	guard:Toggle({Name = "Leave When Found", Default = false, Callback = function(v) A.Leave = v end})
-	guard:Toggle({Name = "Watch Admins", Default = false, Callback = function(v) A.On = v; if v then checkAll() end end})
-
 	-- spot farm
 	local spot = type(saved.farmSpot) == "table" and saved.farmSpot or nil
 	local function switches(on)
@@ -2290,8 +2222,6 @@ local function buildMore(Hub)
 	end)
 
 	Gui.Destroying:Connect(function()
-		A.On = false
-		joined:Disconnect()
 		for _, m in pairs(marks) do m.gui:Destroy() end
 		marks = {}
 	end)
@@ -2450,18 +2380,59 @@ local function buildClip(Hub)
 	label.Visible = false
 	label.Parent = Gui
 
+	local function thumbnail(icon)
+		local id = type(icon) == "string" and string.match(icon, "%d+")
+		local send = request or http_request
+		if not (id and send) then return nil end
+		local ok, res = pcall(send, {Url = "https://thumbnails.roblox.com/v1/assets?assetIds=" .. id .. "&size=150x150&format=Png", Method = "GET"})
+		if not ok or not res or res.StatusCode ~= 200 then return nil end
+		local okJson, data = pcall(HttpService.JSONDecode, HttpService, res.Body)
+		local row = okJson and data.data and data.data[1]
+		return row and row.imageUrl
+	end
+	local function weightOf(tool)
+		for _, key in ipairs({"Weight", "weight", "Kg", "KG"}) do
+			local v = tool:GetAttribute(key)
+			if type(v) == "number" then return v end
+		end
+		local values = tool:FindFirstChild("values") or tool
+		for _, key in ipairs({"Weight", "weight"}) do
+			local v = values:FindFirstChild(key)
+			if v and v:IsA("ValueBase") then return tonumber(v.Value) end
+		end
+	end
+	local function post(body)
+		local send = request or http_request
+		if not send then return false, "no request function" end
+		local ok, res = pcall(send, {Url = S.Hook, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = HttpService:JSONEncode(body)})
+		return ok and res and res.StatusCode and res.StatusCode < 300, ok and res and res.StatusCode or res
+	end
+	local function validHook()
+		return string.find(S.Hook, "^https://discord%.com/api/webhooks/") or string.find(S.Hook, "^https://discordapp%.com/api/webhooks/")
+			or string.find(S.Hook, "^https://[%w]+%.discord%.com/api/webhooks/")
+	end
 	local function caught(tool)
 		local info = tool:IsA("Tool") and fishLib[tool.Name]
 		if type(info) ~= "table" then return end
-		local text = tool.Name .. " (" .. tostring(info.Rarity) .. ")"
+		local kg = weightOf(tool)
+		local text = tool.Name .. " (" .. tostring(info.Rarity) .. ")" .. (kg and (" " .. string.format("%.1f", kg) .. " kg") or "")
 		if S.Notify then Hub:Notify("Got fish: %s", text) end
-		local send = request or http_request
-		if S.Send and send and string.find(S.Hook, "^https://discord%.com/api/webhooks/") then
+		if S.Send and validHook() then
 			task.spawn(function()
-				pcall(send, {Url = S.Hook, Method = "POST", Headers = {["Content-Type"] = "application/json"},
-					Body = HttpService:JSONEncode({content = S.HookThai
-						and ("NEXORA: " .. LP.Name .. " ตกได้ " .. tool.Name .. " · ระดับ " .. tostring(info.Rarity))
-						or ("NEXORA: " .. LP.Name .. " caught " .. tool.Name .. " · " .. tostring(info.Rarity))})})
+				local thai = S.HookThai
+				local embed = {
+					title = (thai and "ตกได้ " or "Caught ") .. tool.Name,
+					color = 0x2b2d31,
+					fields = {
+						{name = thai and "ระดับ" or "Rarity", value = tostring(info.Rarity), inline = true},
+						{name = thai and "น้ำหนัก" or "Weight", value = kg and (string.format("%.1f", kg) .. " kg") or "-", inline = true},
+						{name = thai and "ผู้เล่น" or "Player", value = LP.DisplayName, inline = true},
+					},
+					footer = {text = "NEXORA Hub"},
+				}
+				local image = thumbnail(info.Icon)
+				if image then embed.thumbnail = {url = image} end
+				post({embeds = {embed}})
 			end)
 		end
 	end
@@ -2480,7 +2451,7 @@ local function buildClip(Hub)
 		["Handy Tools"] = "เครื่องมือเสริม", ["Helpers"] = "ตัวช่วย", ["Show Real Ping"] = "แสดงปิง",
 		["Fish Notification"] = "แจ้งเตือนได้ปลา", ["Hide Minigame UI"] = "ซ่อนหน้าจอมินิเกม", ["Cancel Fishing"] = "ยกเลิกการตกปลา",
 		["Instant Respawn"] = "รีเซ็ตตัวละคร", ["Teleport To Player"] = "วาร์ปหาผู้เล่น", ["Player Name"] = "ชื่อผู้เล่น",
-		["Teleport"] = "วาร์ป", ["Report Language"] = "ภาษาที่รายงาน", ["Webhook"] = "เว็บฮุค Discord", ["Webhook URL"] = "ลิงก์เว็บฮุค", ["Send Catches"] = "ส่งปลาที่ได้",
+		["Teleport"] = "วาร์ป", ["Report Language"] = "ภาษาที่รายงาน", ["Send Test Message"] = "ส่งข้อความทดสอบ", ["Webhook link is not valid"] = "ลิงก์เว็บฮุคไม่ถูกต้อง", ["Test sent"] = "ส่งทดสอบแล้ว", ["Webhook failed: %s"] = "ส่งเว็บฮุคไม่สำเร็จ: %s", ["Webhook"] = "เว็บฮุค Discord", ["Webhook URL"] = "ลิงก์เว็บฮุค", ["Send Catches"] = "ส่งปลาที่ได้",
 		["Got fish: %s"] = "ได้ปลา: %s", ["Player not found"] = "ไม่เจอผู้เล่น",
 	})
 	local tab = Hub:AddTab("Handy Tools")
@@ -2523,6 +2494,11 @@ local function buildClip(Hub)
 	local w = tab:Section("Webhook", true, 2)
 	w:Input({Name = "Webhook URL", Placeholder = "https://discord.com/api/webhooks/...", Default = S.Hook, Callback = function(v) S.Hook = v; saveSetting("webhook", v) end})
 	w:Dropdown({Name = "Report Language", Options = {"ไทย", "English"}, Default = "ไทย", Callback = function(v) S.HookThai = v == "ไทย" end})
+	w:Button({Name = "Send Test Message", Callback = function()
+		if not validHook() then Hub:Notify("Webhook link is not valid") return end
+		local ok, code = post({content = "NEXORA Hub: test message"})
+		Hub:Notify(ok and "Test sent" or "Webhook failed: %s", tostring(code))
+	end})
 	w:Toggle({Name = "Send Catches", Default = false, Callback = function(v) S.Send = v end})
 
 	task.spawn(function()
@@ -2786,6 +2762,7 @@ local function buildShop(Hub)
 	end)
 	Gui.Destroying:Connect(function() learner:Disconnect() end)
 
+	local crateQty = 1
 	local buying = false
 	local function buy(item)
 		if buying then return end
@@ -2793,11 +2770,12 @@ local function buildShop(Hub)
 		local ok, err = pcall(function()
 			local money, level = stat("coins"), stat("level")
 			if not money then Hub:Notify("Cannot read your money") return end
-			if money < item.price then Hub:Notify("Not enough money: need %s C$", item.price) return end
+			local total = item.price * (item.qty or 1)
+			if money < total then Hub:Notify("Not enough money: need %s C$", total) return end
 			if item.level and level and level < item.level then Hub:Notify("Level too low: need level %s", item.level) return end
 			local tries = learned[item.name] and {learned[item.name]} or item.tries or {"Item"}
 			for _, category in ipairs(tries) do
-				RS.events.purchase:FireServer(item.name, category, nil, 1)
+				RS.events.purchase:FireServer(item.name, category, nil, item.qty or 1)
 				local t = os.clock()
 				repeat task.wait(0.2) until (stat("coins") or money) < money or os.clock() - t > 3
 				if (stat("coins") or money) < money then
@@ -2840,11 +2818,14 @@ local function buildShop(Hub)
 	Hub.BuyItem = buy
 
 	Hub:AddTranslations("th", {
-		["Shop"] = "ซื้อของ", ["Buy Rods"] = "ซื้อเบ็ด", ["Bought: %s"] = "ซื้อแล้ว: %s", ["Cannot read your money"] = "อ่านจำนวนเงินไม่ได้", ["The server refused: buy it at the stall"] = "เซิร์ฟไม่รับ ต้องไปซื้อที่ร้าน", ["Buy Spears"] = "ซื้อหอก", ["Buy Bait"] = "ซื้อเหยื่อ",
+		["Shop"] = "ซื้อของ", ["Crate Amount"] = "จำนวนกล่องเหยื่อ", ["Amount"] = "จำนวนที่ซื้อ", ["Buy Rods"] = "ซื้อเบ็ด", ["Bought: %s"] = "ซื้อแล้ว: %s", ["Cannot read your money"] = "อ่านจำนวนเงินไม่ได้", ["The server refused: buy it at the stall"] = "เซิร์ฟไม่รับ ต้องไปซื้อที่ร้าน", ["Buy Spears"] = "ซื้อหอก", ["Buy Bait"] = "ซื้อเหยื่อ",
 		["Buy Bait Crates"] = "ซื้อกล่องเหยื่อ", ["Buy Totems"] = "ซื้อโทเทม", ["Buy Items"] = "ซื้อของต่าง ๆ",
 		["Level too low: need level %s"] = "เลเวลไม่พอ ต้องเลเวล %s", ["Stall not loaded: go near the shop that sells %s"] = "ยังไม่เจอร้าน เดินไปใกล้ร้านที่ขาย %s",
 	})
 	local tab = Hub:AddTab("Shop")
+	tab:Section("Crate Amount", true, 1):Input({Name = "Amount", Placeholder = "1", Default = "1", Callback = function(v)
+		crateQty = math.clamp(math.floor(tonumber(v) or 1), 1, 100)
+	end})
 
 	local function list(title, column, entries)
 		if #entries == 0 then return end
@@ -2889,7 +2870,10 @@ local function buildShop(Hub)
 			text.TextColor3 = Color3.new(1, 1, 1)
 			text.Text = item.name .. '\n<font color="rgb(120,230,120)">' .. item.price .. " C$</font>"
 				.. (item.level and ('\n<font color="rgb(255,200,80)">Lv. ' .. item.level .. "</font>") or "")
-			card.Activated:Connect(function() task.spawn(buy, item) end)
+			card.Activated:Connect(function()
+				if item.crate then item.qty = crateQty end
+				task.spawn(buy, item)
+			end)
 		end
 		searchBox(holder, function(query)
 			for _, card in ipairs(scroll:GetChildren()) do
@@ -2908,16 +2892,12 @@ local function buildShop(Hub)
 	for name, info in pairs(okFish and fish or {}) do
 		if type(info) == "table" and type(info.Price) == "number" and info.From == "None" and string.find(name, "Crate", 1, true)
 			and not string.find(name, "Cosmetic", 1, true) then
-			crates[#crates + 1] = {name = name, price = info.Price, icon = info.Icon}
+			crates[#crates + 1] = {name = name, price = info.Price, icon = info.Icon, crate = true}
 		end
 	end
 	table.sort(crates, function(a, b) return a.price < b.price end)
-	list("Buy Rods", 1, tagged(goods("rods"), "Rod"))
-	list("Buy Spears", 2, tagged(goods("spears"), "Spear"))
 	list("Buy Bait Crates", 1, tagged(crates, "Fish", "Item"))
-	list("Buy Bait", 2, tagged(goods("bait"), "Bait", "Item"))
-	list("Buy Totems", 1, tagged(goods("items", "Totem"), "Item"))
-	list("Buy Items", 2, tagged(goods("items"), "Item"))
+	list("Buy Totems", 2, tagged(goods("items", "Totem"), "Item"))
 end
 
 -- ========================= NPC + CHRISTMAS TABS =========================
@@ -3029,7 +3009,7 @@ local function buildMedia(Hub)
 	end
 
 	Hub:AddTranslations("th", {["Media"] = "เพลง / วิดีโอ", ["Player"] = "เครื่องเล่น", ["Playlist"] = "เพลย์ลิสต์", ["Video"] = "วิดีโอ",
-		["Volume"] = "ความดัง", ["Song Name"] = "ชื่อเพลง", ["Lyrics found: %s"] = "เจอเนื้อเพลง: %s", ["Asset ID"] = "เพิ่มเพลงด้วยไอดี", ["Show Lyrics"] = "แสดงเนื้อเพลงบนจอ", ["Reload Files"] = "โหลดรายชื่อไฟล์ใหม่",
+		["Volume"] = "ความดัง", ["Song Name"] = "ชื่อเพลง", ["Link Song Name"] = "ชื่อเพลงที่โหลด", ["Music Link"] = "วางลิงก์เพลง (.mp3 / .ogg / .wav)", ["Downloading..."] = "กำลังโหลด...", ["Download failed"] = "โหลดไม่สำเร็จ", ["Downloaded: %s"] = "โหลดแล้ว: %s", ["This executor cannot download files"] = "ตัวรันนี้โหลดไฟล์ไม่ได้", ["YouTube and Spotify links are not supported: use a direct .mp3 link"] = "ไม่รองรับลิงก์ YouTube / Spotify ใช้ลิงก์ .mp3 ตรง ๆ", ["The link must end with .mp3, .ogg or .wav"] = "ลิงก์ต้องลงท้ายด้วย .mp3 .ogg หรือ .wav", ["Lyrics found: %s"] = "เจอเนื้อเพลง: %s", ["Asset ID"] = "เพิ่มเพลงด้วยไอดี", ["Show Lyrics"] = "แสดงเนื้อเพลงบนจอ", ["Reload Files"] = "โหลดรายชื่อไฟล์ใหม่",
 		["This executor cannot open local files"] = "ตัวรันนี้เปิดไฟล์ในเครื่องไม่ได้"})
 	local tab = Hub:AddTab("Media")
 	local player = tab:Section("Player", true, 1)
@@ -3179,17 +3159,13 @@ local function buildMedia(Hub)
 	end
 	local listSec = tab:Section("Playlist", true, 2)
 	local list = scroller(listSec, "Playlist", 180)
-	local videoSec = tab:Section("Video", true, 2)
-	local screen = make("VideoFrame", videoSec:Frame(170, "Video"), {Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(), Looped = true})
-	local videos = scroller(videoSec, "Videos", 100)
-
 	local function row_(parent, text, order, action)
 		local b = make("TextButton", parent, {Size = UDim2.new(1, -8, 0, 38), LayoutOrder = order, Text = text})
 		styleCard(b)
 		b.Activated:Connect(action)
 	end
 	local function reload()
-		for _, box in ipairs({list, videos}) do
+		for _, box in ipairs({list}) do
 			for _, c in ipairs(box:GetChildren()) do
 				if c:IsA("TextButton") then c:Destroy() end
 			end
@@ -3203,14 +3179,31 @@ local function buildMedia(Hub)
 				local i = #songs + 1
 				songs[i] = {path = path, base = string.sub(path, 1, -#ext - 2), name = string.sub(file, 1, -#ext - 2)}
 				row_(list, songs[i].name, i, function() load(i) end)
-			elseif ext == "webm" then
-				row_(videos, file, 1, function()
-					local id = getcustomasset and asset(path)
-					if id then sound:Pause(); screen.Video = id; screen:Play() end
-				end)
 			end
 		end
 	end
+	local function download(url, title)
+		if not (writefile and (request or http_request)) then Hub:Notify("This executor cannot download files") return end
+		if string.find(string.lower(url), "youtube") or string.find(string.lower(url), "youtu.be") or string.find(string.lower(url), "spotify") then
+			Hub:Notify("YouTube and Spotify links are not supported: use a direct .mp3 link")
+			return
+		end
+		local ext = string.lower(string.match(url, "%.(%w+)[%?#]?[^/]*$") or "")
+		if ext ~= "mp3" and ext ~= "ogg" and ext ~= "wav" then Hub:Notify("The link must end with .mp3, .ogg or .wav") return end
+		local name = title ~= "" and title or (string.match(url, "([^/]+)%." .. ext) or "song")
+		name = string.gsub(name, "[^%w%-_ ก-๙]", "")
+		Hub:Notify("Downloading...")
+		local ok, res = pcall(request or http_request, {Url = url, Method = "GET"})
+		if not ok or not res or res.StatusCode ~= 200 or #res.Body < 1000 then Hub:Notify("Download failed") return end
+		writefile("NEXORA-MEDIA/" .. name .. "." .. ext, res.Body)
+		reload()
+		Hub:Notify("Downloaded: %s", name)
+	end
+	local linkName = ""
+	listSec:Input({Name = "Link Song Name", Placeholder = "ชื่อเพลง (ไม่ใส่ก็ได้)", Default = "", Callback = function(v) linkName = v end})
+	listSec:Input({Name = "Music Link", Placeholder = "https://.../song.mp3", Default = "", Callback = function(v)
+		if v ~= "" then task.spawn(download, v, linkName) end
+	end})
 	local saved = readSettings().songIds
 	saved = type(saved) == "table" and saved or {}
 	local function addId(number, title)
@@ -3260,6 +3253,491 @@ local function buildMedia(Hub)
 		end
 	end)
 	Gui.Destroying:Connect(function() ended:Disconnect(); sound:Destroy() end)
+end
+
+-- ============================== TREASURE TAB ==============================
+-- From the game's TreasureController (seen in the 2026-12-28 full dump): a repaired Treasure Map spawns a chest tagged
+-- "TreasureChest" in workspace.world.chests; its ProximityPrompt asks the server to open it with the chest's id.
+local function buildTreasure(Hub)
+	local CollectionService = game:GetService("CollectionService")
+	local Players = game:GetService("Players")
+	local LP = LocalPlayer
+	local S = {Auto = false, Busy = false, Opened = setmetatable({}, {__mode = "k"})}
+
+	local function chests()
+		local out = {}
+		for _, chest in ipairs(CollectionService:GetTagged("TreasureChest")) do
+			local prompt = chest:FindFirstChildWhichIsA("ProximityPrompt", true)
+			if prompt and prompt.Enabled and chest:GetAttribute("id") and not S.Opened[chest] and not chest:GetAttribute("Opened") then
+				out[#out + 1] = {chest = chest, prompt = prompt}
+			end
+		end
+		return out
+	end
+
+	local function openAll(manual)
+		if S.Busy then return end
+		if not fireproximityprompt then
+			if manual then Hub:Notify("This executor cannot press prompts") end
+			return
+		end
+		local list = chests()
+		if #list == 0 then
+			if manual then Hub:Notify("No treasure chest is loaded: use a repaired Treasure Map first") end
+			return
+		end
+		S.Busy = true
+		local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+		local home = root and root.CFrame
+		local ok, err = pcall(function()
+			for _, item in ipairs(list) do
+				if not Alive or (not S.Auto and not manual) then break end
+				warp(CFrame.new(item.chest:GetPivot().Position + Vector3.new(0, 4, 0)))
+				task.wait(1)
+				fireproximityprompt(item.prompt)
+				S.Opened[item.chest] = true
+				task.wait(2.5)
+			end
+		end)
+		if home and root and root.Parent then root.CFrame = home end
+		S.Busy = false
+		if not ok then reportErr("[NEXORA] treasure: " .. tostring(err)) end
+		if manual then Hub:Notify("Opened %s chests", #list) end
+	end
+
+	Hub:AddTranslations("th", {
+		["Treasure"] = "สมบัติ", ["Treasure Chests"] = "หีบสมบัติ", ["Open Chests Now"] = "ไปเปิดหีบที่โหลดอยู่ตอนนี้",
+		["Auto Open Chests"] = "เปิดหีบอัตโนมัติ", ["Opened %s chests"] = "เปิดหีบ %s ใบ",
+		["No treasure chest is loaded: use a repaired Treasure Map first"] = "ยังไม่มีหีบที่โหลดอยู่ ต้องซ่อมแผนที่สมบัติก่อน",
+		["Treasure Map Info"] = "เรื่องแผนที่สมบัติ",
+		["Maps drop while fishing and are repaired in-game, this tab only opens the chest"] = "แผนที่ได้จากการตกปลาและซ่อมในเกม แท็บนี้ช่วยเปิดหีบเท่านั้น",
+	})
+	Hub:AddTranslations("th", {
+		["Auto"] = "ออโต้", 	})
+	-- the pirate who unlocks maps is not named in the dump, so look for a loaded NPC with a pirate-like name or prompt
+	local WORDS = {"pirate", "marrow", "cartograph", "treasure hunter", "buccaneer", "map"}
+	local function findPirate()
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if d:IsA("Model") and not Players:GetPlayerFromCharacter(d) then
+				local name = string.lower(d.Name)
+				for _, word in ipairs(WORDS) do
+					if string.find(name, word, 1, true) and (d:FindFirstChildWhichIsA("ProximityPrompt", true) or d:FindFirstChildOfClass("Humanoid")) then return d end
+				end
+			elseif d:IsA("ProximityPrompt") then
+				local text = string.lower(d.ObjectText .. " " .. d.ActionText)
+				for _, word in ipairs({"pirate", "map"}) do
+					if string.find(text, word, 1, true) and d.Parent and d.Parent:IsA("PVInstance") then return d.Parent end
+				end
+			end
+		end
+	end
+	local function goToPirate()
+		local npc = findPirate()
+		if not npc then Hub:Notify("Pirate not loaded: sail to the pirate island first, then press again") return end
+		warp(CFrame.new(npc:GetPivot().Position + Vector3.new(0, 3, 6)))
+		Hub:Notify("At the pirate: talk to him and unlock your maps")
+	end
+	Hub:AddTranslations("th", {
+		["Go To Pirate"] = "วาร์ปไปหาโจรสลัด", ["Pirate"] = "โจรสลัด",
+		["Pirate not loaded: sail to the pirate island first, then press again"] = "ยังไม่โหลดโจรสลัด ไปที่เกาะโจรสลัดก่อนแล้วกดใหม่",
+		["At the pirate: talk to him and unlock your maps"] = "ถึงโจรสลัดแล้ว คุยแล้วเลือกปลดล็อกแผนที่เอง",
+	})
+	-- Terrapin Lair obelisks: from the game's TerrapinExpansionController, 15 objects tagged "EidolodonObtainment" each get a
+	-- client-made prompt ("Turn", no hold). Turning all 15 opens the sanctum rod. Only the loaded ones can be seen, so we walk the lair.
+	-- floors of the Cultist Lair, top to bottom (points from the zone list in the dump)
+	local FLOORS = {
+		{"Cultist Lair", Vector3.new(4346, -2035, -4675)},
+		{"Hall of Whispers", Vector3.new(4313, -2245, -4683)},
+		{"Passage of Oaths", Vector3.new(4313, -2463, -4683)},
+		{"The Sanctum", Vector3.new(4442, -2680, -4680)},
+	}
+	local ENTRANCE = Vector3.new(50, -281, 1892) -- "Cultist Lair - Entrance" zone near Terrapin Island
+	local busyObelisk, turned = false, 0
+	local function obeliskPrompts()
+		local out = {}
+		for _, model in ipairs(CollectionService:GetTagged("EidolodonObtainment")) do
+			local rig = model:FindFirstChild("rig")
+			local part = rig and rig:FindFirstChild("rig")
+			local prompt = part and part:FindFirstChildOfClass("ProximityPrompt")
+			if prompt and prompt.ActionText == "Turn" then out[#out + 1] = {model = model, part = part, prompt = prompt} end
+		end
+		return out
+	end
+	local function turnAll(manual)
+		if busyObelisk then return end
+		if not fireproximityprompt then Hub:Notify("This executor cannot press prompts") return end
+		busyObelisk = true
+		turned = 0
+		local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+		local home = root and root.CFrame
+		local ok, err = pcall(function()
+			-- visit every floor so its obelisks stream in, turn what is loaded, then sweep once more for leftovers
+			local stops = {}
+			for _, floor in ipairs(FLOORS) do stops[#stops + 1] = floor[2] end
+			stops[#stops + 1] = false
+			for _, stop in ipairs(stops) do
+				if not Alive then break end
+				if stop then
+					warp(CFrame.new(stop + Vector3.new(0, 6, 0)))
+					task.wait(2.5)
+				end
+				for _ = 1, 25 do
+					local pending = {}
+					for _, item in ipairs(obeliskPrompts()) do
+						if item.prompt.Enabled then pending[#pending + 1] = item end
+					end
+					if #pending == 0 then break end
+					table.sort(pending, function(x, y) return (x.part.Position - root.Position).Magnitude < (y.part.Position - root.Position).Magnitude end)
+					for _, item in ipairs(pending) do
+						warp(CFrame.new(item.part.Position + Vector3.new(0, 4, 6)))
+						task.wait(0.7)
+						fireproximityprompt(item.prompt)
+						turned = turned + 1
+						task.wait(0.5)
+					end
+				end
+			end
+		end)
+		if home and root and root.Parent then root.CFrame = home end
+		busyObelisk = false
+		if not ok then reportErr("[NEXORA] obelisks: " .. tostring(err)) end
+		if turned == 0 then Hub:Notify("No obelisk loaded: go into the Terrapin lair first") else Hub:Notify("Turned %s obelisks", turned) end
+	end
+
+	-- the lantern spots and paper notes of the lair are not in the dump (the lair was never streamed in), so this
+	-- writes down every prompt and every written text on all four floors for the next round
+	local scanning = false
+	local function scanLair()
+		if scanning then return end
+		if not writefile then Hub:Notify("This executor cannot write files") return end
+		scanning = true
+		local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+		local home = root and root.CFrame
+		local lines, seen = {"-- NEXORA lair scan " .. os.date("%Y-%m-%d %H:%M:%S")}, {}
+		local ok, err = pcall(function()
+			for _, floor in ipairs(FLOORS) do
+				if not Alive then break end
+				warp(CFrame.new(floor[2] + Vector3.new(0, 6, 0)))
+				task.wait(4)
+				lines[#lines + 1] = "\n== " .. floor[1] .. " =="
+				for _, d in ipairs(workspace:GetDescendants()) do
+					if not seen[d] then
+						if d:IsA("ProximityPrompt") then
+							local part = d.Parent
+							local at = part and (part:IsA("Attachment") and part.WorldPosition or part:IsA("PVInstance") and part:GetPivot().Position)
+							if at and (at - floor[2]).Magnitude < 260 then
+								seen[d] = true
+								lines[#lines + 1] = string.format("PROMPT %s | action=%s object=%s hold=%s | %.0f, %.0f, %.0f", d:GetFullName(), d.ActionText, d.ObjectText, d.HoldDuration, at.X, at.Y, at.Z)
+							end
+						elseif (d:IsA("TextLabel") or d:IsA("TextBox")) and d.Text ~= "" and d:FindFirstAncestorWhichIsA("SurfaceGui") or (d:IsA("TextLabel") and d.Text ~= "" and d:FindFirstAncestorWhichIsA("BillboardGui")) then
+							local gui = d:FindFirstAncestorWhichIsA("SurfaceGui") or d:FindFirstAncestorWhichIsA("BillboardGui")
+							local part = gui and (gui.Adornee or gui.Parent)
+							local at = part and part:IsA("BasePart") and part.Position
+							if at and (at - floor[2]).Magnitude < 260 then
+								seen[d] = true
+								lines[#lines + 1] = string.format("TEXT %s | %q | %.0f, %.0f, %.0f", d:GetFullName(), d.Text, at.X, at.Y, at.Z)
+							end
+						end
+					end
+				end
+			end
+		end)
+		if home and root and root.Parent then root.CFrame = home end
+		scanning = false
+		if not ok then reportErr("[NEXORA] lair scan: " .. tostring(err)) end
+		if makefolder then pcall(makefolder, "NEXORA-DUMP") end
+		writefile("NEXORA-DUMP/LAIR-SCAN-" .. os.time() .. ".txt", table.concat(lines, "\n"))
+		Hub:Notify("Lair scan saved: %s lines", #lines)
+	end
+
+	Hub:AddTranslations("th", {
+		["Scan Lair Prompts"] = "สแกนจุดกดและข้อความในถ้ำ 4 ชั้น", ["Lair scan saved: %s lines"] = "บันทึกผลสแกนแล้ว %s บรรทัด",
+		["This executor cannot write files"] = "ตัวรันนี้เขียนไฟล์ไม่ได้",
+	})
+	Hub:AddTranslations("th", {
+		["Terrapin Obelisks"] = "รูปปั้นเทอราพิน", ["Lair Entrance"] = "ทางเข้าถ้ำลับ", ["Floor 1: Cultist Lair"] = "ชั้น 1 Cultist Lair", ["Floor 2: Hall of Whispers"] = "ชั้น 2 Hall of Whispers", ["Floor 3: Passage of Oaths"] = "ชั้น 3 Passage of Oaths", ["Floor 4: The Sanctum"] = "ชั้น 4 The Sanctum (ล่า Leviathan)", ["Turn All Obelisks"] = "หมุนรูปปั้นทุกตัว",
+		["No obelisk loaded: go into the Terrapin lair first"] = "ยังไม่เจอรูปปั้น เข้าไปในถ้ำลับเทอราพินก่อน", ["Turned %s obelisks"] = "หมุนไป %s ตัว",
+	})
+	local tab = Hub:AddTab("Auto")
+	local sec = tab:Section("Treasure Chests", true, 1)
+	sec:Label("Maps drop while fishing and are repaired in-game, this tab only opens the chest")
+	sec:Button({Name = "Go To Pirate", Callback = function() task.spawn(goToPirate) end})
+	sec:Button({Name = "Open Chests Now", Callback = function() task.spawn(openAll, true) end})
+	sec:Toggle({Name = "Auto Open Chests", Default = false, Callback = function(v) S.Auto = v end})
+
+	local obelisks = tab:Section("Terrapin Obelisks", true, 2)
+	obelisks:Button({Name = "Lair Entrance", Callback = function() task.spawn(warp, CFrame.new(ENTRANCE + Vector3.new(0, 6, 0))) end})
+	for number, floor in ipairs(FLOORS) do
+		local label = "Floor " .. number .. ": " .. floor[1]
+		obelisks:Button({Name = label, Callback = function() task.spawn(warp, CFrame.new(floor[2] + Vector3.new(0, 6, 0))) end})
+	end
+	obelisks:Button({Name = "Scan Lair Prompts", Callback = function() task.spawn(scanLair) end})
+	obelisks:Button({Name = "Turn All Obelisks", Callback = function() task.spawn(turnAll, true) end})
+
+	task.spawn(function()
+		while Alive do
+			if S.Auto then pcall(openAll, false) end
+			task.wait(6)
+		end
+	end)
+	Gui.Destroying:Connect(function() S.Auto = false end)
+end
+
+-- ============================== BOSS TAB ==============================
+-- The list is built from the game's own fish library: every Apex fish, hunt fish and the big named monsters.
+-- A boss is placed by its "From" zone; zone points below come from the 2026-12-28 dump, and zones found in the loaded map are tried first.
+local ZONE_POINTS = {["2hollis Concert"] = Vector3.new(2056, -638, 2184), ["???"] = Vector3.new(-1480, -206, -2300), ["Abaia's Chamber"] = Vector3.new(3366, 1578, 940), ["Above the Clouds"] = Vector3.new(1496, 2623, -1726), ["Abyssal Zenith"] = Vector3.new(-12932, -11004, 109), ["Abyssal Zenith - Astral Cavern"] = Vector3.new(-13810, -11546, 108), ["Advent Event"] = Vector3.new(374, 177, 389), ["Aether"] = Vector3.new(-97, -650, 964), ["Alligator Marsh"] = Vector3.new(2689, 122, -694), ["Ancient Archives"] = Vector3.new(-3137, -781, 1853), ["Ancient Isle"] = Vector3.new(-32103, 10006, -23310), ["Anglerfish Abyss"] = Vector3.new(-10672, -9318, 262), ["Apollo's Song of Light"] = Vector3.new(-8786, -2727, 741), ["Ashbrook Town"] = Vector3.new(-5159, 194, -1451), ["Atlantean Storm"] = Vector3.new(-3666, 268, 738), ["Atlantis"] = Vector3.new(-4424, -786, 1700), ["Bellona's Frenzy of War"] = Vector3.new(-8794, -2161, 668), ["Birch Cay"] = Vector3.new(1741, 152, -2419), ["Blue Moon - First Sea"] = Vector3.new(2717, 118, 2539), ["Boreal Hollow"] = Vector3.new(902, -2598, 1580), ["Boreal Pines"] = Vector3.new(21606, 478, 3996), ["Boreal Pines - Astral Cavern"] = Vector3.new(21872, -128, 4285), ["Calm Zone"] = Vector3.new(-4161, -11271, 1037), ["Carrot Garden"] = Vector3.new(3709, -1080, -1094), ["Castaway Cliffs"] = Vector3.new(460, 236, -1939), ["Challenger's Deep"] = Vector3.new(732, -3368, -1628), ["Collapsed Ruins"] = Vector3.new(3143, -1052, 1625), ["Coral Bastion"] = Vector3.new(2494, -1032, 843), ["Crimson Cavern"] = Vector3.new(-995, -281, -4940), ["Crowned Ruins"] = Vector3.new(3123, -1052, 2084), ["Cryogenic Canal"] = Vector3.new(19903, 689, 5663), ["Cryogenic Canal - Astral Cavern"] = Vector3.new(-1850, -254, 3986), ["Cryoshock Cellar"] = Vector3.new(15015, -723, -23824), ["Crystal Cove"] = Vector3.new(1371, -587, 2398), ["Crystal Fissure"] = Vector3.new(21713, 123, 4000), ["Cultist Lair"] = Vector3.new(4346, -2035, -4675), ["Cultist Lair - Entrance"] = Vector3.new(50, -281, 1892), ["Desolate Brine Pool"] = Vector3.new(-1788, -119, -3384), ["Desolate Deep"] = Vector3.new(-1362, -287, -3114), ["Desolate Deep Buoy"] = Vector3.new(-790, 60, -3102), ["Desolate Pocket"] = Vector3.new(-1642, -182, -2842), ["Desolate Race"] = Vector3.new(-4283, -2581, -5345), ["Detonator's Rest"] = Vector3.new(-1404, -844, -3482), ["Dr. It Fish's Lair"] = Vector3.new(-863, -225, -2690), ["Drylands"] = Vector3.new(-6304, 581, -1202), ["Dunehaven"] = Vector3.new(-6544, 240, -1832), ["Earmark Island"] = Vector3.new(1233, 204, 535), ["Enchanted Crevice"] = Vector3.new(780, -656, -436), ["Ethereal Abyss"] = Vector3.new(-3725, -598, 1825), ["Ethereal Trial"] = Vector3.new(-3803, -664, 1831), ["Everturn Forest"] = Vector3.new(2475, 267, -2514), ["Everturn Forest (Night)"] = Vector3.new(2475, 267, -2514), ["Everturn Forest - Astral Cavern"] = Vector3.new(2522, -118, -2476), ["Executive Headquarters"] = Vector3.new(-33, -238, 211), ["Forgotten Temple"] = Vector3.new(-5107, -1710, -9860), ["Forsaken Shores"] = Vector3.new(-3016, 394, 1627), ["Forsaken Shores Ocean"] = Vector3.new(-3371, 465, 1553), ["Freezing Waters"] = Vector3.new(15395, 338, -23872), ["Frigid Cavern"] = Vector3.new(19903, 479, 5356), ["Frozen Furnace"] = Vector3.new(19927, 124, 5483), ["Ghosts Tavern"] = Vector3.new(339, 842, -6894), ["Gift Chute"] = Vector3.new(17269, -740, -14794), ["Gingerbread Town"] = Vector3.new(14614, 294, -14096), ["Glacial Grotto"] = Vector3.new(19983, 1169, 5524), ["Glacial Ridge"] = Vector3.new(15495, 174, -23866), ["Gloomy Crevice"] = Vector3.new(51, -2595, -11788), ["Glorp's Hideout"] = Vector3.new(-1718, 160, 488), ["Grand Reef"] = Vector3.new(-3618, 268, 502), ["Haddock Rock"] = Vector3.new(-555, 152, -459), ["Hades' Underworld of Indefinite"] = Vector3.new(-8587, -4029, 405), ["Hall of Whispers"] = Vector3.new(4313, -2245, -4683), ["Harvesters Spike"] = Vector3.new(-1304, 152, 1570), ["Haunted Cemetary"] = Vector3.new(-7192, 17781, -14699), ["Hawaii"] = Vector3.new(-1362, 16, -39998), ["Heaven?"] = Vector3.new(1467, 9000, -1687), ["Igloo"] = Vector3.new(14618, -1228, -23756), ["Inner Tidefall Castle"] = Vector3.new(4537, -1091, 924), ["Keepers Altar"] = Vector3.new(1264, -766, -69), ["Kraken Lair"] = Vector3.new(-4291, -949, 2076), ["Living Garden"] = Vector3.new(-2405, -254, -2953), ["Lost Jungle"] = Vector3.new(-2760, 165, -2109), ["Lower Deep"] = Vector3.new(1605, -2712, -11771), ["Luminescent Cavern"] = Vector3.new(-1009, -318, -4374), ["Mariana's Veil"] = Vector3.new(-5693, -7313, 590), ["Merlins Hut"] = Vector3.new(-931, 226, -992), ["Mermaid Cove"] = Vector3.new(-3964, -1279, 529), ["Merrylight Meadow"] = Vector3.new(14624, -8, -11696), ["Mineshaft"] = Vector3.new(-477, -808, -138), ["Monty's Lab"] = Vector3.new(-10260, -476, 994), ["Moosewood"] = Vector3.new(517, 165, 274), ["Moosewood Docks"] = Vector3.new(322, 110, 261), ["Moosewood Ocean"] = Vector3.new(489, 98, 178), ["Moosewood Ocean Mythical"] = Vector3.new(241, 102, 18), ["Moosewood Village"] = Vector3.new(468, 193, 257), ["Mossjaw Rest"] = Vector3.new(-4849, -1784, -10171), ["Mushgrove Swamp"] = Vector3.new(2697, 164, -757), ["Mushgrove Swamp Approach"] = Vector3.new(2661, 152, -748), ["Mysterious Crack"] = Vector3.new(-1109, -295, -3279), ["Mysterious River"] = Vector3.new(-1021, -300, -3749), ["Nate's Cave"] = Vector3.new(-440, -821, -1323), ["Nearby Ancient Isle"] = Vector3.new(4648, -42, 1820), ["Nectar Den"] = Vector3.new(-2024, -250, -3197), ["Nevermoor"] = Vector3.new(20232, 11, 6122), ["North Pole"] = Vector3.new(17232, 1126, -14361), ["Northern Summit"] = Vector3.new(19824, 138, 5292), ["Northstar Castle"] = Vector3.new(14997, 251, -23600), ["Northstar Station"] = Vector3.new(15930, 174, -24026), ["Northstar Village"] = Vector3.new(15014, 230, -23678), ["Obsidian Pocket"] = Vector3.new(109, -6423, 105), ["Obsidian Trench"] = Vector3.new(-1664, -12354, -99), ["Ocean"] = Vector3.new(-527, 26, 553), ["Olympian Fissure"] = Vector3.new(-8828, -4273, -555), ["Orcas Pool"] = Vector3.new(823, 56, 1639), ["Oscar's Locker"] = Vector3.new(122, -439, 3786), ["Outer Deep"] = Vector3.new(-247, -2301, -12651), ["Outside Ancient Archives"] = Vector3.new(-3137, -686, 2221), ["Overgrowth Caves"] = Vector3.new(20280, 191, 5380), ["Passage of Oaths"] = Vector3.new(4313, -2463, -4683), ["Poseidon Temple"] = Vector3.new(-4281, -834, 1052), ["Poseidon Trial"] = Vector3.new(-3754, -561, 1083), ["Poseidon's Storm of Floods"] = Vector3.new(-8844, -3131, 700), ["Roslit Bay"] = Vector3.new(-1684, 339, 440), ["Roslit Hamlet"] = Vector3.new(-1460, 149, 702), ["Roslit Pond"] = Vector3.new(-1781, 179, 623), ["Roslit Volcano"] = Vector3.new(-1967, 226, 263), ["Scoria Mines"] = Vector3.new(-4698, -687, -2011), ["Scoria Reach"] = Vector3.new(-5219, 392, -1520), ["Scoria Volcano"] = Vector3.new(-5467, 159, -1563), ["Sei Whale Pool"] = Vector3.new(3741, 56, -864), ["Shark Sanctuary"] = Vector3.new(-4012, -1845, -907), ["Skycrest"] = Vector3.new(3144, 1717, 950), ["Snowburrow"] = Vector3.new(2790, 128, 2574), ["Snowcap Cave"] = Vector3.new(2860, 157, 2627), ["Snowcap Island"] = Vector3.new(2834, -112, 2663), ["Snowcap Island - Astral Cavern"] = Vector3.new(2646, -391, 2461), ["Snowfall Village"] = Vector3.new(17407, 260, -14240), ["Sovereignty Mines"] = Vector3.new(-8, 96, -1108), ["Statue Of Sovereignty"] = Vector3.new(-32, 204, -1135), ["Stranger's Home"] = Vector3.new(14614, -58, -16870), ["Sunken Depths"] = Vector3.new(-4961, -772, 1824), ["Sunken Reliquary"] = Vector3.new(2947, -1091, 79), ["Sunken Trial"] = Vector3.new(-4934, -588, 1844), ["Sunstone Island"] = Vector3.new(-1048, 232, -1165), ["Sunstone Rift"] = Vector3.new(-947, -566, -1318), ["Terrapin Hideaway"] = Vector3.new(49, 161, 2014), ["Terrapin Island"] = Vector3.new(58, 150, 1940), ["Thalassar's Secret"] = Vector3.new(2879, -549, 1263), ["The Arch"] = Vector3.new(1083, 204, -1293), ["The Bunker"] = Vector3.new(1823, -338, -2400), ["The Deep"] = Vector3.new(1259, -2090, -10231), ["The Depths"] = Vector3.new(1154, -1128, 1174), ["The Depths - Maze"] = Vector3.new(1163, -812, 1319), ["The Fallen Watchtower"] = Vector3.new(2642, 132, -816), ["The Keeper's Secret"] = Vector3.new(2233, -806, 1036), ["The Laboratory"] = Vector3.new(-1944, 303, -512), ["The Phantasmal Zone"] = Vector3.new(45837, -343, -3014), ["The Sanctum"] = Vector3.new(4442, -2680, -4680), ["The Shady Bazaar"] = Vector3.new(-2921, -970, 6038), ["The Watchtower"] = Vector3.new(2519, 159, -892), ["Tidefall"] = Vector3.new(3692, -1091, 951), ["Tidefall Castle"] = Vector3.new(3972, -1091, 942), ["Tinsel Timberlands"] = Vector3.new(14614, 294, -16009), ["Toxic Cave"] = Vector3.new(-2983, -154, -2121), ["Toxic Grove"] = Vector3.new(-2624, -274, -2443), ["Toy Factory"] = Vector3.new(14518, 228, -23733), ["Treasure Island"] = Vector3.new(8385, 154, -17250), ["Trident Vault"] = Vector3.new(-1771, -399, -2138), ["Tridents Temple"] = Vector3.new(-1482, -213, -2218), ["Underground Music Venue"] = Vector3.new(2048, -632, 2472), ["Underwater Cave"] = Vector3.new(3225, -476, 925), ["Underwater Opening"] = Vector3.new(3225, 204, 925), ["Upper Snowcap"] = Vector3.new(2797, 460, 2579), ["Veil Research Platform"] = Vector3.new(-1950, 124, -330), ["Veil of the Forsaken"] = Vector3.new(-2256, -11375, 6873), ["Verdant Pocket"] = Vector3.new(-2171, -314, -3048), ["Vertigo"] = Vector3.new(-45, -717, 1403), ["Vertigos Dip"] = Vector3.new(115, -748, 1226), ["Volcanic Vents"] = Vector3.new(-2645, -2276, 818), ["Winter Village"] = Vector3.new(22749, 174, -24251), ["Zero Pocket"] = Vector3.new(20304, -4, 6197), ["Zeus's Sanctuary"] = Vector3.new(-4308, -621, 2717), ["Zeus's Thunder of Chaos"] = Vector3.new(-8844, -3432, 700), ["Zeus's Trial"] = Vector3.new(-4239, -934, 2655)}
+local function buildBoss(Hub)
+	local RS = game:GetService("ReplicatedStorage")
+	local LP = LocalPlayer
+	local okLib, fishLib = pcall(require, RS.shared.modules.library.fish)
+	fishLib = okLib and fishLib or {}
+	local boat
+	local BOSS_WORDS = {"croc", "gator", "alligator", "moss", "megalodon", "kraken", "leviathan", "scylla", "moby", "isonade", "abaia", "charybdis", "orca", "whale"}
+	local color = {}
+	for _, r in ipairs(RARITY_STYLE) do color[r[1]] = Color3.fromRGB(r[2], r[3], r[4]) end
+
+	local function isBoss(name, info)
+		if info.Rarity == "Apex" or info.IsHuntFish or info.BlockRoaming then return true end
+		local n = string.lower(name)
+		for _, word in ipairs(BOSS_WORDS) do
+			if string.find(n, word, 1, true) then return true end
+		end
+	end
+	local list = {}
+	for name, info in pairs(fishLib) do
+		if type(info) == "table" and type(info.Price) == "number" and isBoss(name, info) then
+			list[#list + 1] = {name = name, info = info}
+		end
+	end
+	table.sort(list, function(a, b)
+		local x, y = a.info.Rarity == "Apex" and 1 or 0, b.info.Rarity == "Apex" and 1 or 0
+		if x ~= y then return x > y end
+		if a.info.Price ~= b.info.Price then return a.info.Price > b.info.Price end
+		return a.name < b.name
+	end)
+
+	-- zone in the loaded map first, then the dump's point, then a live model carrying the fish's name
+	local function locate(entry)
+		local from = tostring(entry.info.From or "")
+		local zones = workspace:FindFirstChild("zones")
+		local fishing = zones and zones:FindFirstChild("fishing")
+		if from ~= "" and from ~= "None" then
+			local zone = fishing and fishing:FindFirstChild(from)
+			if zone then return zone:GetPivot().Position, from end
+			if ZONE_POINTS[from] then return ZONE_POINTS[from], from end
+		end
+		local key = string.lower(entry.name)
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if (d:IsA("Model") or d:IsA("BasePart")) and string.lower(d.Name) == key and not (LP.Character and d:IsDescendantOf(LP.Character)) then
+				return d:GetPivot().Position, "live"
+			end
+		end
+	end
+
+	local function surfaceAt(x, z)
+		local params = RaycastParams.new()
+		params.IgnoreWater = false
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = {LP.Character, boat}
+		local hit = workspace:Raycast(Vector3.new(x, 900, z), Vector3.new(0, -3000, 0), params)
+		if hit and hit.Material == Enum.Material.Water then return hit.Position.Y, true end
+		return hit and hit.Position.Y or 127.2, false
+	end
+
+	local function newBoat(at)
+		if boat then boat:Destroy() end
+		boat = Instance.new("Model")
+		boat.Name = "NEXORA_Boat"
+		local function part(size, offset, shade)
+			local p = Instance.new("Part")
+			p.Size, p.Anchored, p.CanQuery, p.CanTouch = size, true, false, false
+			p.CFrame = CFrame.new(at) * offset
+			p.Color, p.Material = shade, Enum.Material.Wood
+			p.Parent = boat
+		end
+		local brown, light = Color3.fromRGB(95, 62, 38), Color3.fromRGB(140, 98, 60)
+		part(Vector3.new(10, 1.2, 22), CFrame.new(0, 0.6, 0), brown)
+		part(Vector3.new(10, 3, 1), CFrame.new(0, 2.1, 10.5), light)
+		part(Vector3.new(10, 3, 1), CFrame.new(0, 2.1, -10.5), light)
+		part(Vector3.new(1, 3, 22), CFrame.new(5, 2.1, 0), light)
+		part(Vector3.new(1, 3, 22), CFrame.new(-5, 2.1, 0), light)
+		boat.Parent = workspace
+	end
+
+	local function go(entry)
+		local at, source = locate(entry)
+		if not at then Hub:Notify("Boss area not loaded: travel towards %s first", entry.name) return end
+		local level, water = surfaceAt(at.X, at.Z)
+		if water then
+			newBoat(Vector3.new(at.X, level, at.Z))
+			warp(CFrame.new(at.X, level + 5, at.Z))
+			Hub:Notify("Boat ready at %s: cast your line", entry.name)
+		else
+			if boat then boat:Destroy(); boat = nil end -- inland or a cave: no boat needed
+			warp(CFrame.new(at + Vector3.new(0, 6, 0)))
+			Hub:Notify("Moved to the area of %s", entry.name)
+		end
+	end
+
+	Hub:AddTranslations("th", {
+		["Boss"] = "บอส", ["Boss Fish"] = "ปลาบอส", ["Remove Boat"] = "เก็บเรือ", ["Apex Only"] = "เฉพาะระดับ Apex", ["Boat"] = "เรือ",
+		["Boss area not loaded: travel towards %s first"] = "ยังไม่รู้จุดของ %s เดินทางไปแถวนั้นก่อน",
+		["Boat ready at %s: cast your line"] = "เสกเรือที่ %s แล้ว เหวี่ยงเบ็ดได้เลย", ["Moved to the area of %s"] = "ไปที่โซนของ %s แล้ว",
+	})
+	local tab = Hub:AddTab("Boss")
+	local tools = tab:Section("Boat", true, 2)
+	local apexOnly = false
+	local holder = tab:Section("Boss Fish", true, 1):Frame(560, "Boss Fish")
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Position, scroll.Size = UDim2.fromOffset(0, 42), UDim2.new(1, 0, 1, -42)
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.ScrollBarThickness = 4
+	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scroll.CanvasSize = UDim2.new()
+	scroll.Parent = holder
+	local layout = Instance.new("UIListLayout", scroll)
+	layout.Padding = UDim.new(0, 8)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+	local cards, query = {}, ""
+	local function filter()
+		for _, c in ipairs(cards) do
+			local shown = string.find(string.lower(c.entry.name), query, 1, true) ~= nil and (not apexOnly or c.entry.info.Rarity == "Apex")
+			c.card.Visible = shown
+		end
+	end
+	searchBox(holder, function(text) query = text; filter() end)
+	tools:Toggle({Name = "Apex Only", Default = false, Callback = function(v) apexOnly = v; filter() end})
+	tools:Button({Name = "Remove Boat", Callback = function() if boat then boat:Destroy(); boat = nil end end})
+
+	for order, entry in ipairs(list) do
+		local info = entry.info
+		local card = Instance.new("TextButton")
+		card.LayoutOrder = order
+		card.Size = UDim2.new(1, -8, 0, 104)
+		card.Text = ""
+		card.AutoButtonColor = false
+		card.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+		card.Parent = scroll
+		Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+		local image = Instance.new("ImageLabel", card)
+		image.BackgroundTransparency = 1
+		image.Position, image.Size, image.ScaleType = UDim2.fromOffset(6, 10), UDim2.fromOffset(84, 84), Enum.ScaleType.Fit
+		image.Image = type(info.Icon) == "string" and info.Icon or ""
+		local text = Instance.new("TextLabel", card)
+		text.BackgroundTransparency = 1
+		text.Position, text.Size = UDim2.fromOffset(98, 0), UDim2.new(1, -104, 1, 0)
+		text.TextXAlignment, text.TextWrapped, text.RichText = Enum.TextXAlignment.Left, true, true
+		text.Font, text.TextSize, text.TextColor3 = Enum.Font.GothamBold, 12, Color3.new(1, 1, 1)
+		local tint = color[info.Rarity]
+		local c = tint and string.format("rgb(%d,%d,%d)", tint.R * 255, tint.G * 255, tint.B * 255) or "rgb(200,200,200)"
+		local at = locate(entry)
+		text.Text = entry.name .. '\n<font color="' .. c .. '">' .. tostring(info.Rarity) .. "</font>  " .. info.Price .. " C$\n"
+			.. (tostring(info.From or "") ~= "" and tostring(info.From) or "?") .. (at and "  ✓" or "")
+		card.Activated:Connect(function() task.spawn(pcall, go, entry) end)
+		cards[#cards + 1] = {card = card, entry = entry}
+	end
+	filter()
+
+	Gui.Destroying:Connect(function() if boat then boat:Destroy() end end)
+end
+
+-- ============================ BOAT SUMMON POP-UP ============================
+-- A boat only you can see, placed on the water under you. Rays pass through it, so it does not block the bobber.
+local Boat = {model = nil}
+local BOAT_STYLES = {
+	{"Small boat", Vector3.new(8, 1.2, 16), Color3.fromRGB(120, 82, 50)},
+	{"Medium boat", Vector3.new(10, 1.2, 22), Color3.fromRGB(95, 62, 38)},
+	{"Large boat", Vector3.new(14, 1.2, 30), Color3.fromRGB(70, 70, 78)},
+}
+function Boat.remove()
+	if Boat.model then Boat.model:Destroy(); Boat.model = nil end
+end
+function Boat.spawn(style, notify)
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	Boat.remove()
+	local params = RaycastParams.new()
+	params.IgnoreWater = false
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {char}
+	local hit = workspace:Raycast(root.Position + Vector3.new(0, 4, 0), Vector3.new(0, -300, 0), params)
+	local level = hit and hit.Material == Enum.Material.Water and hit.Position.Y or 127.2
+	local size, color = style[2], style[3]
+	local at = Vector3.new(root.Position.X, level, root.Position.Z)
+	local model = Instance.new("Model")
+	model.Name = "NEXORA_Boat"
+	local function part(partSize, offset)
+		local p = Instance.new("Part")
+		p.Size, p.Anchored, p.CanQuery, p.CanTouch = partSize, true, false, false
+		p.CFrame = CFrame.new(at) * CFrame.Angles(0, root.Orientation.Y * math.pi / 180, 0) * offset
+		p.Color, p.Material = color, Enum.Material.Wood
+		p.Parent = model
+	end
+	local wall = size.Y * 2.5
+	part(Vector3.new(size.X, size.Y, size.Z), CFrame.new(0, size.Y / 2, 0))
+	part(Vector3.new(size.X, wall, 1), CFrame.new(0, wall / 2 + size.Y, size.Z / 2 - 0.5))
+	part(Vector3.new(size.X, wall, 1), CFrame.new(0, wall / 2 + size.Y, -size.Z / 2 + 0.5))
+	part(Vector3.new(1, wall, size.Z), CFrame.new(size.X / 2 - 0.5, wall / 2 + size.Y, 0))
+	part(Vector3.new(1, wall, size.Z), CFrame.new(-size.X / 2 + 0.5, wall / 2 + size.Y, 0))
+	model.Parent = workspace
+	Boat.model = model
+	root.CFrame = CFrame.new(at + Vector3.new(0, size.Y + 4, 0))
+	if notify then notify() end
+end
+
+local function openBoatPopup(Hub)
+	local TweenService = game:GetService("TweenService")
+	local function make(class, parent, props)
+		local o = Instance.new(class)
+		for k, v in pairs(props) do o[k] = v end
+		o.Parent = parent
+		return o
+	end
+	local shade = make("TextButton", Gui, {Size = UDim2.new(1, 0, 1, 200), Position = UDim2.fromOffset(0, -100), BackgroundColor3 = Color3.new(),
+		BackgroundTransparency = 0.35, Text = "", AutoButtonColor = false, Modal = true, ZIndex = 200})
+	local panel = make("Frame", Gui, {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(330, 270),
+		BackgroundColor3 = Color3.fromRGB(14, 14, 14), ZIndex = 201})
+	make("UICorner", panel, {CornerRadius = UDim.new(0, 18)})
+	make("UIStroke", panel, {Color = Color3.fromRGB(150, 150, 150)})
+	local scale = make("UIScale", panel, {Scale = 0.7})
+	TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back), {Scale = 1}):Play()
+	make("TextLabel", panel, {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40), Text = "เสกเรือ / SUMMON BOAT", Font = Enum.Font.GothamBlack,
+		TextSize = 16, TextColor3 = Color3.new(1, 1, 1), ZIndex = 202})
+	local chosen = 2
+	local rows = {}
+	local function paint()
+		for i, row in ipairs(rows) do
+			row.BackgroundColor3 = i == chosen and Color3.fromRGB(70, 70, 70) or Color3.fromRGB(28, 28, 28)
+			row.UIStroke.Color = i == chosen and Color3.new(1, 1, 1) or Color3.fromRGB(70, 70, 70)
+		end
+	end
+	for i, style in ipairs(BOAT_STYLES) do
+		local row = make("TextButton", panel, {Position = UDim2.fromOffset(14, 44 + (i - 1) * 50), Size = UDim2.new(1, -28, 0, 42), AutoButtonColor = false,
+			Text = style[1] .. "   " .. style[2].X .. " x " .. style[2].Z, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = style[3]:Lerp(Color3.new(1, 1, 1), 0.5), ZIndex = 202})
+		make("UICorner", row, {CornerRadius = UDim.new(0, 10)})
+		make("UIStroke", row, {ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
+		row.Activated:Connect(function() chosen = i; paint() end)
+		rows[i] = row
+	end
+	paint()
+	local function close() shade:Destroy(); panel:Destroy() end
+	local function btn(text, x, w, props)
+		local b = make("TextButton", panel, {Text = text, Position = UDim2.new(x, 14, 1, -52), Size = UDim2.new(w, -20, 0, 38), Font = Enum.Font.GothamBold,
+			TextSize = 13, AutoButtonColor = false, BackgroundColor3 = Color3.fromRGB(28, 28, 28), TextColor3 = Color3.new(1, 1, 1), ZIndex = 202})
+		make("UICorner", b, {CornerRadius = UDim.new(0, 10)})
+		for k, v in pairs(props or {}) do b[k] = v end
+		return b
+	end
+	btn("ยกเลิก", 0, 0.3).Activated:Connect(close)
+	btn("เก็บเรือ", 0.3, 0.3).Activated:Connect(function() Boat.remove(); close() end)
+	btn("เสกเรือ ✓", 0.6, 0.4, {BackgroundColor3 = Color3.new(1, 1, 1), TextColor3 = Color3.new()}).Activated:Connect(function()
+		close()
+		Boat.spawn(BOAT_STYLES[chosen], function() Hub:Notify("Boat ready: cast your line") end)
+	end)
 end
 
 -- =============================== SELLING TAB ===============================
@@ -3373,7 +3851,7 @@ local function buildFishing(Hub)
 	Hub:AddTranslations("th", {
 		["Fishing"] = "ตกปลา", ["Freeze Character"] = "ตรึงตัวละคร", ["Auto Equip Rod"] = "หยิบเบ็ดอัตโนมัติ",
 		["Auto Cast"] = "เหวี่ยงอัตโนมัติ", ["Cast Mode"] = "โหมดเหวี่ยง", ["Cast Level (%)"] = "ระดับพลังเหวี่ยง (%)",
-		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ", ["Fast Mode"] = "โหมดเร็ว", ["Quick Pull"] = "เหวี่ยงแล้วดึงปลาเลย", ["Pull After (s)"] = "ดึงหลังผ่านไป (วินาที)",
+		["Auto Shake"] = "เขย่าอัตโนมัติ", ["Auto Reel"] = "ดึงปลาอัตโนมัติ", ["Fast Mode"] = "โหมดเร็ว", ["Summon Boat"] = "เสกเรือ", ["Boat ready: cast your line"] = "เสกเรือแล้ว เหวี่ยงเบ็ดได้เลย", ["Quick Pull"] = "เหวี่ยงแล้วดึงปลาเลย", ["Pull After (s)"] = "ดึงหลังผ่านไป (วินาที)",
 		["Near Full Progress"] = "หลอดใกล้เต็มตอนปลากิน", ["Freeze Fish"] = "ปลาอยู่กับที่", ["Block Fish Skills"] = "บล็อกสกิลปลา",
 		["Warning: do not turn these on if you do not want to be banned"] = "⚠️ คำเตือน: ถ้าไม่อยากโดนแบน แนะนำว่าอย่าเปิด", ["Keep Rarities"] = "เลือกระดับที่จะเก็บ", ["Keep Only Picked"] = "ตกเฉพาะที่เลือก",
 		["Risky"] = "⚠️ เสี่ยงสูง", ["Long Reel Bar"] = "หลอดดึงปลายาว (ไม่แนะนำ)",
@@ -3652,6 +4130,7 @@ local function buildFishing(Hub)
 
 	local tab = Hub:AddTab("Fishing")
 	local sec = tab:Section("Fishing", true, 1)
+	sec:Button({Name = "Summon Boat", Callback = function() openBoatPopup(Hub) end})
 	sec:Toggle({Name = "Freeze Character", Default = false, Callback = function(v) S.Freeze = v; if not v then setFrozen(false) end end})
 	sec:Toggle({Name = "Auto Equip Rod", Default = false, Callback = function(v) S.Equip = v end})
 	local AutoCast = sec:Toggle({Name = "Auto Cast", Default = false, Callback = function(v) S.Cast = v end})
@@ -4904,12 +5383,12 @@ local function buildMain()
 		if not ok then reportErr("[NEXORA] Fishing tab failed: " .. tostring(err)) end
 		local okSpear, errSpear = pcall(buildSpear, Hub) -- same thread, so the Spear tab sits right under Fishing
 		if not okSpear then reportErr("[NEXORA] Spear tab failed: " .. tostring(errSpear)) end
-		local okM, errM = pcall(buildMedia, Hub)
-		if not okM then reportErr("[NEXORA] Media tab failed: " .. tostring(errM)) end
+		local okT, errT = pcall(buildTreasure, Hub)
+		if not okT then reportErr("[NEXORA] Treasure tab failed: " .. tostring(errT)) end
+		local okB, errB = pcall(buildBoss, Hub)
+		if not okB then reportErr("[NEXORA] Boss tab failed: " .. tostring(errB)) end
 		local okShop, errShop = pcall(buildShop, Hub)
 		if not okShop then reportErr("[NEXORA] Shop tab failed: " .. tostring(errShop)) end
-		local okEv, errEv = pcall(buildEvents, Hub)
-		if not okEv then reportErr("[NEXORA] Event tab failed: " .. tostring(errEv)) end
 	end)
 	task.spawn(function()
 		local ok, err = pcall(buildSelling, Hub)
